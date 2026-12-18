@@ -130,6 +130,25 @@ class Serve(Base):
         self.assertEqual(read(self.runlog).splitlines(), ["run --trigger pid=yes"] * 3)
         self.assertFalse(os.path.exists(serve.PID_FILE)); self.assertFalse(serve.running())
 
+    def test_no_rip_starts_while_the_add_on_is_being_restarted(self):
+        self.fake()
+        serve, addon = self.A.serve, self.A.addon
+        def asked(missing):                          # the Supervisor stops the container while serve waits
+            serve.STOP[0] = True; return True
+        with mock.patch.object(addon, "ADDON", True), mock.patch.object(serve, "RESTART_WAIT", 3), \
+             mock.patch.object(addon, "restart_for_drives", side_effect=asked), \
+             mock.patch.object(self.A.host, "drives_without_a_device_file", return_value=["sr1 11:1"]):
+            serve.run(max_runs=1, ui=False)
+        self.assertFalse(os.path.exists(self.runlog))                # the trigger never ran
+        serve.STOP[0] = False
+        with mock.patch.object(addon, "ADDON", True), mock.patch.object(serve, "RESTART_WAIT", 1), \
+             mock.patch.object(addon, "restart_for_drives", return_value=True), \
+             mock.patch.object(self.A.host, "drives_without_a_device_file", return_value=["sr1 11:1"]), \
+             mock.patch.object(self.A.config, "log") as log:
+            serve.run(max_runs=1, ui=False)                          # no restart came: carries on after the wait
+        self.assertEqual(read(self.runlog).splitlines(), ["run --trigger pid=yes"])
+        self.assertTrue(any("didn't restart" in c.args[0] for c in log.call_args_list))
+
     def test_one_at_a_time(self):
         serve = self.A.serve
         write(serve.PID_FILE, str(os.getpid()))

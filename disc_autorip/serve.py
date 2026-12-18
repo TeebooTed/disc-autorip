@@ -83,6 +83,8 @@ def _signal_group(pgid, sig):
     try: os.killpg(pgid, sig)
     except OSError: pass
 
+RESTART_WAIT = 120     # seconds to wait for the Supervisor to restart the add-on
+
 def stop_grace():
     """Seconds a stopped rip gets to close its files before it's killed. 5 fits inside `docker stop`'s 10; the
     add-on sets more (DISC_AUTORIP_STOP_GRACE), with a longer timeout in its config.yaml, for writes to a NAS."""
@@ -134,11 +136,19 @@ def run(max_runs=None, ui=True):
             if ui and ui_proc.poll() is not None:
                 config.log(f"settings screen stopped (exit {ui_proc.returncode}); starting it again")
                 time.sleep(2); ui_proc = _start_ui()
+            restarting = False
             try:
                 host.make_drive_nodes()                 # a drive plugged in since the last look
                 if addon.ADDON:                         # couldn't make its /dev file: restart, between discs
-                    addon.restart_for_drives(host.drives_without_a_device_file())
+                    restarting = addon.restart_for_drives(host.drives_without_a_device_file())
             except Exception as e: config.log(f"checking for new drives: {e!r}")
+            if restarting:
+                # The Supervisor stops this container in a moment: start no rip it would cut off.
+                for _ in range(RESTART_WAIT):
+                    if STOP[0]: break
+                    time.sleep(1)
+                if STOP[0]: break
+                config.log("add-on: the Supervisor didn't restart the add-on; carrying on with the drives it has")
             # Its own process group, like a launchd or systemd job: a stop reaches MakeMKV and FFmpeg too.
             child[0] = subprocess.Popen(launcher() + ["--trigger"], start_new_session=True)
             pid = child[0].pid

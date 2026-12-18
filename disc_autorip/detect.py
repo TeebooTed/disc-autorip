@@ -569,20 +569,44 @@ def year_of(s):
     m = re.search(r"\((\d{4})\)", s or "")
     return int(m.group(1)) if m else None
 
-def other_year(t, year):
+def other_year(t, year, years=None):
     """True when both years are known and they are different films' years ("Batman (1966)" is not a 2017 film).
-    One year apart is allowed: release dates differ by country."""
+    One year apart is allowed: release dates differ by country. years: {name: [years]} from library_years, for a
+    folder named without a year whose films are ("Family/BATMAN/Batman the Movie (1966).mkv")."""
+    if not year: return False
     y = year_of(t)
-    return bool(year and y and abs(int(year) - y) > 1)
+    ys = [y] if y else (years or {}).get(t)
+    return bool(ys) and all(abs(int(year) - v) > 1 for v in ys)
+
+def library_years(idx):
+    """{entry name: [years]} for entries whose year is known: from the name, or for a folder without one, from the
+    video files under it. An entry name that is also something with no year to be found is left out (unknown)."""
+    files = [(rel, year_of(n)) for n, rel in idx if not rel.endswith(os.sep)]
+    out, unknown = {}, set()
+    for n, rel in idx:
+        y = year_of(n)
+        if y: ys = [y]
+        elif rel.endswith(os.sep):
+            ys = [fy for frel, fy in files if frel.startswith(rel)]
+            if not ys or None in ys: ys = None
+            else: ys = sorted(set(ys))
+        else: ys = None
+        if ys is None: unknown.add(n)
+        else: out.setdefault(n, []).extend(v for v in ys if v not in out.get(n, []))
+    return {n: ys for n, ys in out.items() if n not in unknown}
 
 def near_name(n, t):
-    """A name that may be the same film: nearly the same spelling, the library name followed by more words
-    ("Blade Runner 2049" / "Blade Runner", "Star Wars Episode IV" / "Star Wars"), or the same name plus edition words
-    anywhere ("Avatar Extended Edition"). Not the name with words in front: "The LEGO Batman Movie" is not "Batman"."""
+    """A name that may be the same film: nearly the same spelling; one name at the start of the other ("Blade Runner
+    2049" / "Blade Runner", "Star Wars Episode IV" / "Star Wars"); one name at the end of the other, after a series or
+    studio name ("National Lampoon's Christmas Vacation", "Indiana Jones and the Raiders of the Lost Ark", "Disney's
+    Frozen"); or the same name plus edition words anywhere ("Avatar Extended Edition"). Not one name in the middle of
+    the other: "The LEGO Batman Movie" is not "Batman". These are asked about, and a known year that differs rules
+    them out (other_year)."""
     if difflib.SequenceMatcher(None, t, n).ratio() >= 0.8: return True
     short, long_ = sorted((n, t), key=len)
     if len(short) < 5 or short not in long_: return False
-    return long_.startswith(short) or bool(EDITION_WORDS.match(long_.replace(short, "", 1)))
+    return (long_.startswith(short) or long_.endswith(short)
+            or bool(EDITION_WORDS.match(long_.replace(short, "", 1))))
 
 def check_library(name, lib_dir, year=None):
     """Return ('present', match) | ('absent', None) | ('ambiguous', [matches]) | ('unknown', reason).
@@ -592,15 +616,16 @@ def check_library(name, lib_dir, year=None):
     if hits:
         exact = [h for h in hits if same_title(name, h, n) and not other_year(h, year)]
         if exact: return "present", exact[0]
-    titles = library_titles(lib_dir) if lib_dir else None
-    if titles is None and hits is None:
+    idx = library_index(lib_dir) if lib_dir else None
+    if idx is None and hits is None:
         return "unknown", "no library access (NAS Movies folder not readable)"
-    titles = titles or []
-    exact = [t for t in titles if same_title(name, t, n) and not other_year(t, year)]
+    titles = [t for t, _ in idx or []]
+    years = library_years(idx or [])
+    exact = [t for t in titles if same_title(name, t, n) and not other_year(t, year, years)]
     if exact: return "present", exact[0]
     # Near matches: asked about, never taken as the same film. A different sequel number is a different film.
     close = [t for t in titles + (hits or []) if lib_norm(t) and qualifiers_match(name, t) and not sequel_conflict(name, t)
-             and not other_year(t, year) and near_name(n, lib_norm(t))]
+             and not other_year(t, year, years) and near_name(n, lib_norm(t))]
     if close: return "ambiguous", sorted(set(close))
     return "absent", None
 

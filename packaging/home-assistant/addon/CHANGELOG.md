@@ -12,5 +12,7 @@
 - Save disc report, for a disc whose titles were picked wrong.
 - Kodi is told to rescan after a rip, like Jellyfin, Plex and Emby; a Test button asks them all.
 - The phone notification blueprint lets you choose which notifications to send, and a page to open on tap.
-- A film whose name contains a library film's name ("The LEGO Batman Movie", "Batman") is no longer taken for that
-  film, and a film with a different year is a different film.
+- A film whose name has a library film's name in the middle ("The LEGO Batman Movie", "Batman") is no longer taken for
+  that film; with a series or studio name in front ("Disney's Frozen") it is asked about. A film with a different
+  year, also the year of the film inside a folder named without one, is a different film. A drive unplugged and
+  plugged in again restarts the add-on again.

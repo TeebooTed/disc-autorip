@@ -83,8 +83,13 @@ def restart_for_drives(missing):
     """A drive was plugged in after the start and its /dev file couldn't be made here (no CAP_MKNOD on newer
     installs). Restart the add-on through the Supervisor, which hands it every drive on the devices: list at start.
     Called between discs only. Once per set of drives: if a restart didn't help (a drive past sr3 or sg15, say),
-    it isn't restarted again for the same drives."""
-    if not ADDON or not missing: return False
+    it isn't restarted again for the same drives. Once no drive is missing, that is forgotten, so unplugging a drive
+    and plugging it in again later restarts again. True when the restart was asked for: start nothing more."""
+    if not ADDON: return False
+    if not missing:                                   # every drive has its file: the next plug-in may restart again
+        try: os.remove(RESTART_MARK)
+        except FileNotFoundError: pass
+        return False
     try:
         with open(RESTART_MARK, encoding="utf-8") as f: last = json.load(f)
     except (OSError, ValueError): last = {}

@@ -152,9 +152,13 @@ class Options(unittest.TestCase):
             self.assertFalse(A.addon.restart_for_drives(["sr0 11:0", "sg1 21:1"]))
             self.assertEqual(len(restarts()), 1)
             self.assertEqual(sum("Only /dev/sr0-sr3" in c.args[0] for c in log.call_args_list), 1)
-            self.assertFalse(A.addon.restart_for_drives([]))                  # nothing missing
             self.assertTrue(A.addon.restart_for_drives(["sr1 11:1"]))          # another drive: tried again
-        self.assertEqual(len(restarts()), 2)
+            self.assertEqual(len(restarts()), 2)
+            # the drive came up; later it is unplugged and plugged in again: restarted again
+            self.assertFalse(A.addon.restart_for_drives([]))
+            self.assertFalse(os.path.exists(A.addon.RESTART_MARK))
+            self.assertTrue(A.addon.restart_for_drives(["sr1 11:1"]))
+        self.assertEqual(len(restarts()), 3)
 
     def test_no_fuse_advice_in_the_add_on(self):
         ids = {i["id"] for i in self.A.setup.check_items()}
