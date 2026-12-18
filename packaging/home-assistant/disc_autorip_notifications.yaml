@@ -1,0 +1,78 @@
+blueprint:
+  name: Disc Autorip phone notifications
+  description: >-
+    Sends Disc Autorip's notifications (a disc finished, needs a name, needs recovery, or asks whether to
+    upgrade a library copy) to a phone with the Home Assistant companion app, with buttons. Tapping Upgrade,
+    Keep library copy or Rip again sends the answer back to Disc Autorip over MQTT.
+    Needs Disc Autorip's MQTT connection turned on (settings screen, Home Assistant).
+  domain: automation
+  input:
+    notification_entity:
+      name: Disc Autorip notification entity
+      description: The "Disc Autorip Notification" event entity.
+      selector:
+        entity:
+          filter:
+            - domain: event
+              integration: mqtt
+    notify_service:
+      name: Phone notify action
+      description: The companion app's notify action, like notify.mobile_app_my_phone (Developer tools, Actions).
+      selector:
+        text:
+    action_topic:
+      name: Answer topic
+      description: Where answers are sent. Change it only if you changed the topic prefix in Disc Autorip.
+      default: disc_autorip/action
+      selector:
+        text:
+
+mode: queued
+max: 20
+
+variables:
+  notify_service: !input notify_service
+  action_topic: !input action_topic
+
+triggers:
+  - trigger: state
+    entity_id: !input notification_entity
+    id: notification
+  - trigger: event
+    event_type: mobile_app_notification_action
+    id: answer
+
+conditions:
+  - condition: template
+    value_template: >-
+      {% if trigger.id == 'notification' %}
+        {{ trigger.from_state is not none and trigger.to_state is not none
+           and trigger.from_state.state not in ['unavailable']
+           and trigger.to_state.state not in ['unavailable', 'unknown']
+           and trigger.to_state.state != trigger.from_state.state }}
+      {% else %}
+        {{ (trigger.event.data.action | default('')) is match('DAR_(UPGRADE|KEEP|RIPAGAIN)_[0-9a-f]{12}$') }}
+      {% endif %}
+
+actions:
+  - choose:
+      - conditions: "{{ trigger.id == 'notification' }}"
+        sequence:
+          - variables:
+              n: "{{ trigger.to_state.attributes }}"
+          - action: "{{ notify_service }}"
+            data:
+              title: "{{ n.title | default('Disc Autorip') }}"
+              message: "{{ n.message | default('') }}"
+              data:
+                tag: "{{ n.tag | default('disc-autorip') }}"
+                group: disc-autorip
+                actions: "{{ n.actions | default([]) }}"
+                push:
+                  interruption-level: "{{ 'passive' if n.quiet | default(false) else 'active' }}"
+      - conditions: "{{ trigger.id == 'answer' }}"
+        sequence:
+          - action: mqtt.publish
+            data:
+              topic: "{{ action_topic }}"
+              payload: "{{ trigger.event.data.action }}"

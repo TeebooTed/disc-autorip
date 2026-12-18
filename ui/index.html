@@ -1,0 +1,1367 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>disc-autorip settings</title>
+<style>
+:root {
+  --paper: #EDF0F3; --panel: #FFFFFF; --ink: #17202B; --slate: #5A6472; --line: #D3D9E0; --line-soft: #E3E7EC;
+  --laser: #3A47C8; --laser-ink: #2A3496; --laser-wash: #E8EAFA;
+  --t1: #2E8C80; --t2: #6B8A2C; --t3: #C08414; --t4: #BB4A2A;
+  --ok: #2E8C80; --warn: #A87310; --bad: #BB4A2A;
+  --round: ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html { background: var(--paper); color: var(--ink); font: 14px/1.45 var(--sans); -webkit-font-smoothing: antialiased; }
+body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; }
+h1, h2, h3 { font-family: var(--round); margin: 0; letter-spacing: -0.01em; }
+h1 { font-size: 21px; font-weight: 700; }
+h2 { font-size: 17px; font-weight: 650; }
+h3 { font-size: 15px; font-weight: 650; }
+p { margin: 0; }
+a { color: var(--laser); }
+code, .mono { font-family: var(--mono); font-size: 12.5px; }
+:focus-visible { outline: 2px solid var(--laser); outline-offset: 2px; border-radius: 4px; }
+.muted { color: var(--slate); }
+.small { font-size: 12.5px; }
+[hidden] { display: none !important; }
+
+/* top bar */
+.top { display: flex; align-items: center; gap: 22px; padding: 14px 24px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; flex-wrap: wrap; }
+.brand { display: flex; align-items: center; gap: 10px; }
+.brand svg { flex: none; }
+.status { display: flex; align-items: center; gap: 8px; color: var(--slate); }
+.status .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--slate); }
+.status[data-tone="ok"] .dot { background: var(--ok); }
+.status[data-tone="busy"] .dot { background: var(--laser); animation: pulse 1.6s ease-in-out infinite; }
+.status[data-tone="warn"] .dot { background: var(--warn); }
+.status[data-tone="off"] .dot { background: #A3ABB5; }
+@keyframes pulse { 50% { opacity: .35; } }
+.top .spacer { flex: 1; }
+.top-switches { display: flex; gap: 20px; align-items: center; }
+.quick-note { margin: 0 0 12px; padding: 10px 12px; border-radius: 8px; background: #FFF6DF; border: 1px solid #F2D48A; font-size: 13px; }
+.needs { margin: 12px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--paper); font-size: 13px; }
+.needs ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+.needs li { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+
+/* controls */
+button, .btn { font: 500 13.5px/1 var(--sans); border-radius: 7px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 8px 13px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+button:hover, .btn:hover { border-color: #B5BDC7; }
+button.primary { background: var(--laser); border-color: var(--laser); color: #fff; }
+button.primary:hover { background: var(--laser-ink); }
+button:disabled { opacity: .45; cursor: default; }
+button.quiet { border-color: transparent; background: transparent; color: var(--laser); padding-left: 6px; padding-right: 6px; }
+button.quiet:hover { background: var(--laser-wash); }
+input[type=text], input[type=search], input[type=number], input[type=password], select { font: 14px var(--sans); color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; width: 100%; min-width: 0; }
+input.mono { font-family: var(--mono); font-size: 12.5px; }
+input:focus, select:focus { outline: none; border-color: var(--laser); box-shadow: 0 0 0 3px var(--laser-wash); }
+input[aria-invalid=true] { border-color: var(--bad); }
+.field { display: grid; gap: 4px; align-content: start; }
+.field > span { font-weight: 550; font-size: 13px; }
+.field .help { font-size: 12.5px; color: var(--slate); }
+.field .err { font-size: 12.5px; color: var(--bad); }
+.row { display: grid; gap: 10px; grid-template-columns: 1fr 1fr; align-items: start; }
+.row3 { display: grid; gap: 10px; grid-template-columns: 1fr 1fr 1fr; align-items: start; }
+.unit { display: flex; align-items: center; gap: 6px; }
+.unit input { width: 84px; }
+.unit em { font-style: normal; color: var(--slate); font-size: 13px; }
+
+.switch { display: inline-flex; align-items: center; gap: 9px; cursor: pointer; user-select: none; }
+.switch input { appearance: none; -webkit-appearance: none; width: 34px; height: 20px; border-radius: 10px; background: #C5CCD4; position: relative; margin: 0; flex: none; cursor: pointer; transition: background .15s; }
+.switch input::after { content: ""; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(23,32,43,.25); transition: transform .15s; }
+.switch input:checked { background: var(--laser); }
+.switch input:checked::after { transform: translateX(14px); }
+.switch input:disabled { opacity: .55; cursor: default; }
+.switch span { font-weight: 550; }
+
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; padding: 2px; background: var(--paper); gap: 2px; }
+.seg label { cursor: pointer; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg span { display: block; padding: 6px 12px; border-radius: 6px; font-weight: 550; font-size: 13px; color: var(--slate); }
+.seg input:checked + span { background: var(--panel); color: var(--ink); box-shadow: 0 0 0 1px var(--line); }
+.seg input:focus-visible + span { outline: 2px solid var(--laser); }
+
+/* now ripping */
+.now { background: var(--panel); border-bottom: 1px solid var(--line); }
+.ask { background: var(--paper); border-bottom: 1px solid var(--line); }
+.ask-in { max-width: 1560px; margin: 0 auto; padding: 12px 24px 14px; display: grid; gap: 8px; font-size: 13.5px; }
+.ask h2 { font-size: 15px; }
+.ask ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.ask li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.ask li p { margin: 0; flex: 1 1 420px; }
+.ask code { font-size: 12px; word-break: break-all; }
+.now-in { max-width: 1560px; margin: 0 auto; padding: 12px 24px 14px; display: grid; gap: 8px; }
+.now-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.now-head h2 { font-size: 15px; }
+.now-head .disc { font-family: var(--mono); font-size: 12.5px; color: var(--slate); }
+.now-head .spacer { flex: 1; }
+.now-head .nums { font-variant-numeric: tabular-nums; color: var(--slate); font-size: 13px; }
+.now-head .nums b { color: var(--ink); font-weight: 650; }
+.tierchip { font: 600 11.5px var(--sans); color: #fff; background: var(--c, var(--laser)); border-radius: 999px; padding: 2px 8px; }
+.bar { height: 8px; border-radius: 4px; background: var(--line-soft); overflow: hidden; }
+.bar > i { display: block; height: 100%; width: 0; background: var(--c, var(--laser)); border-radius: 4px; transition: width .6s ease; }
+.bar[data-indet=true] > i { width: 30%; animation: indet 1.6s ease-in-out infinite; }
+@keyframes indet { 0% { transform: translateX(-100%); } 100% { transform: translateX(340%); } }
+.now .detail { font-size: 12.5px; color: var(--slate); }
+
+/* TMDB */
+.tmdb-results { list-style: none; margin: 4px 0 0; padding: 4px; border: 1px solid var(--line); border-radius: 8px; display: grid; gap: 2px; max-height: 220px; overflow: auto; }
+.tmdb-results button { width: 100%; border: none; text-align: left; display: grid; gap: 2px; padding: 6px 8px; white-space: normal; line-height: 1.35; }
+.tmdb-results button:hover { background: var(--paper); }
+.tmdb-results small { color: var(--slate); font-size: 12px; font-weight: 400; }
+.linked { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--t1); font-weight: 550; }
+.linked button { padding: 0 4px; border: none; background: none; color: var(--slate); font-size: 14px; }
+
+/* seasons */
+.cov { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px 22px; margin-top: 6px; }
+.cov-row { display: grid; gap: 4px; font-size: 13px; }
+.cov-row .bar { height: 6px; }
+.cov-row .bar > i { background: var(--ok); }
+.cov-row[data-missing=true] .bar > i { background: var(--warn); }
+.cov-row small { color: var(--slate); }
+
+/* history */
+.history { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 2px; }
+.history details { background: var(--panel); border: 1px solid var(--line-soft); border-radius: 8px; padding: 8px 12px; }
+.history summary { display: grid; grid-template-columns: 150px 1fr auto; gap: 12px; align-items: center; color: var(--ink); font-weight: 500; }
+.history summary::before { content: none; }
+.history time { color: var(--slate); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.history .lbl { font-family: var(--mono); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history .body { display: grid; gap: 6px; margin-top: 8px; font-size: 13px; }
+.history .body code { font-size: 12px; }
+@media (max-width: 760px) { .history summary { grid-template-columns: 1fr auto; } .history time { grid-column: 1 / -1; } }
+
+/* layout */
+main { flex: 1; padding: 22px 24px 8px; display: grid; gap: 22px; grid-template-columns: minmax(250px, 300px) minmax(420px, 1fr) minmax(320px, 380px); grid-template-areas: "setup ladder discs" "lower lower lower"; max-width: 1560px; width: 100%; margin: 0 auto; align-items: start; }
+#setup { grid-area: setup; }
+#ladder { grid-area: ladder; }
+#discs { grid-area: discs; }
+.lower { grid-area: lower; display: grid; gap: 22px; grid-template-columns: repeat(3, 1fr); align-items: start; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; display: grid; gap: 14px; }
+.panel > header { display: grid; gap: 3px; }
+
+/* setup checklist: sits on the paper, not in a box */
+#setup { display: grid; gap: 12px; }
+#setup header { display: flex; align-items: baseline; justify-content: space-between; }
+.checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.check { display: grid; grid-template-columns: 20px 1fr; gap: 2px 8px; padding: 9px 8px; border-radius: 8px; }
+.check:hover { background: rgba(255,255,255,.55); }
+.check .mark { width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; display: grid; place-items: center; }
+.check[data-status=ok] .mark { background: var(--ok); }
+.check[data-status=missing] .mark { border: 2px solid var(--bad); }
+.check[data-status=warn] .mark { border: 2px solid var(--warn); }
+.check[data-status=off] .mark { border: 2px dashed #A3ABB5; }
+.check .name { font-weight: 600; }
+.check .fix { grid-column: 2; font-size: 12.5px; color: var(--slate); }
+.check .acts { grid-column: 2; display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.check .acts button, .check .acts .btn { padding: 5px 9px; font-size: 12.5px; }
+.job { background: #17202B; color: #DCE3EA; border-radius: 8px; padding: 10px; font: 11.5px/1.4 var(--mono); max-height: 160px; overflow: auto; white-space: pre-wrap; }
+
+/* the recovery ladder */
+#ladder { padding: 20px 20px 18px; gap: 6px; }
+#ladder > header { margin-bottom: 8px; }
+.rungs { list-style: none; margin: 0; padding: 0; position: relative; display: grid; gap: 0; }
+.rung { position: relative; display: grid; grid-template-columns: 44px 1fr; gap: 0 14px; padding: 4px 0 18px; }
+.rung::before { content: ""; position: absolute; left: 21px; top: 40px; bottom: 0; width: 2px; background: var(--c); opacity: .35; }
+.rung:last-child::before { display: none; }
+.rung .num { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font: 700 17px var(--round); color: #fff; background: var(--c); position: relative; z-index: 1; }
+
+.rung .body { display: grid; gap: 8px; padding-top: 3px; }
+.rung .head { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
+.rung .costs { display: flex; gap: 6px; flex-wrap: wrap; }
+.cost { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--paper); color: var(--slate); }
+.cost[data-level=high] { background: color-mix(in srgb, var(--c) 14%, white); color: color-mix(in srgb, var(--c) 80%, black); }
+.rung .opts { display: flex; gap: 14px 18px; flex-wrap: wrap; align-items: end; }
+.rung[data-on=false] .num { background: #fff; color: #A3ABB5; border: 2px dashed #B6BEC7; }
+.rung[data-on=false]::before { background: repeating-linear-gradient(to bottom, #B6BEC7 0 4px, transparent 4px 8px); opacity: 1; }
+.rung[data-on=false] .costs, .rung[data-on=false] .opts, .rung[data-on=false] .desc { opacity: .5; }
+.rung[data-on=false] .opts { pointer-events: none; }
+.tool-note { margin: 0; color: var(--bad); }
+.ladder-end { margin: 2px 0 0 58px; padding: 10px 12px; border-radius: 8px; background: var(--paper); font-size: 13px; }
+
+/* TV discs */
+.disc-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-height: 214px; overflow: auto; border: 1px solid var(--line-soft); border-radius: 8px; padding: 4px; }
+.disc-list button { width: 100%; justify-content: space-between; border: none; border-radius: 6px; padding: 6px 8px; gap: 10px; font-weight: 500; text-align: left; white-space: normal; line-height: 1.45; }
+.disc-list button:hover { background: var(--paper); }
+.disc-list button[aria-pressed=true] { background: var(--laser-wash); }
+.disc-list .lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12.5px; }
+.tag { font-size: 11.5px; padding: 2px 7px; border-radius: 999px; background: var(--paper); color: var(--slate); flex: none; font-weight: 550; }
+.tag[data-k=attn] { background: #FBEFD8; color: #7A5205; }
+.tag[data-k=done] { background: #DDF0EC; color: #1F6158; }
+.tag[data-k=bad] { background: #F6E0DA; color: #8C3219; }
+.empty { padding: 12px; color: var(--slate); font-size: 13px; }
+.saved-names { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.saved-names li { display: flex; align-items: center; gap: 8px; justify-content: space-between; font-size: 13px; padding: 4px 0; border-bottom: 1px solid var(--line-soft); }
+.saved-names li:last-child { border-bottom: none; }
+.saved-names code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+details > summary { cursor: pointer; font-weight: 600; color: var(--slate); list-style: none; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary::before { content: "▸ "; }
+details[open] > summary::before { content: "▾ "; }
+details[open] > summary { margin-bottom: 12px; }
+
+/* activity */
+.activity { max-width: 1560px; width: 100%; margin: 0 auto; padding: 6px 24px 24px; }
+.activity pre { margin: 6px 0 0; font: 11.5px/1.5 var(--mono); color: var(--slate); white-space: pre-wrap; word-break: break-all; max-height: 7.5em; overflow: auto; }
+
+.toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 8px; font-weight: 500; max-width: min(560px, 90vw); z-index: 9; }
+.toast[data-tone=bad] { background: var(--bad); }
+
+@media (max-width: 1180px) {
+  main { grid-template-columns: 1fr 1fr; grid-template-areas: "ladder ladder" "setup discs" "lower lower"; }
+  .lower { grid-template-columns: 1fr 1fr; }
+}
+
+@media (max-width: 760px) {
+  main { grid-template-columns: 1fr; grid-template-areas: "setup" "ladder" "discs" "lower"; padding: 16px; }
+  .lower { grid-template-columns: 1fr; }
+  .row, .row3 { grid-template-columns: 1fr; }
+  .top { padding: 12px 16px; }
+}
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="brand">
+    <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="12" fill="#D9DEE5"/><circle cx="13" cy="13" r="12" fill="none" stroke="#B3BCC7"/><path d="M13 1a12 12 0 0 1 10.4 6" stroke="#3A47C8" stroke-width="2" fill="none" stroke-linecap="round"/><circle cx="13" cy="13" r="4" fill="#fff" stroke="#B3BCC7"/></svg>
+    <h1>disc-autorip</h1>
+  </div>
+  <div class="status" id="status" data-tone="off" role="status"><span class="dot"></span><span id="status-text">Loading</span></div>
+  <button id="eject" type="button" title="Eject the disc">
+    <svg width="13" height="13" viewBox="0 0 13 13" aria-hidden="true"><path d="M6.5 1.5l5 6h-10z" fill="currentColor"/><rect x="1.5" y="9.5" width="10" height="2" rx=".6" fill="currentColor"/></svg>
+    Eject disc</button>
+  <a id="update" class="small" hidden target="_blank" rel="noopener"></a>
+  <div class="spacer"></div>
+  <div class="top-switches">
+    <div class="seg" role="radiogroup" aria-label="Recovery mode" title="Takes effect from the next disc">
+      <label title="Tier 1 only. A disc with read errors is ejected and listed under Needs recovery."><input type="radio" name="mode" value="quick"><span>Quick (I'm here)</span></label>
+      <label title="Every recovery tier that's turned on, however long it takes."><input type="radio" name="mode" value="full"><span>Full recovery (I'm away)</span></label>
+    </div>
+    <label class="switch" title="When off, inserted discs are ignored"><input type="checkbox" role="switch" data-id="general.enabled"><span>Rip discs automatically</span></label>
+    <label class="switch" title="Plans every step and logs it, but rips and copies nothing"><input type="checkbox" role="switch" data-id="general.dry_run"><span>Practice mode</span></label>
+  </div>
+  <button class="primary" id="save" disabled>Save changes</button>
+  <button id="close" class="quiet">Close</button>
+</div>
+
+<section class="now" id="now" aria-labelledby="now-h" hidden>
+  <div class="now-in">
+    <div class="now-head">
+      <h2 id="now-h">Ripping</h2><span class="disc" id="now-disc"></span>
+      <span class="tierchip" id="now-tier" hidden></span>
+      <span class="spacer"></span>
+      <span class="nums" id="now-nums"></span>
+    </div>
+    <div class="bar" id="now-bar" role="progressbar" aria-labelledby="now-stage" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+    <div class="detail"><span id="now-stage"></span><span id="now-detail"></span></div>
+  </div>
+</section>
+
+<section class="ask" id="ask" aria-labelledby="ask-h" hidden>
+  <div class="ask-in">
+    <h2 id="ask-h">Waiting for your answer</h2>
+    <ul id="questions"></ul>
+    <div id="kept-box" hidden>
+      <b>Old copies kept after an upgrade</b>
+      <span class="muted small">Play the new copy first. Delete the old one only once it plays properly.</span>
+      <ul id="kept"></ul>
+    </div>
+  </div>
+</section>
+
+<main>
+  <!-- setup -->
+  <section id="setup" aria-labelledby="setup-h">
+    <header><h2 id="setup-h">Setup</h2><span class="muted small" id="setup-count"></span></header>
+    <ul class="checks" id="checks"></ul>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button type="button" id="selftest" title="Tries MakeMKV, the keychain, the library folders and the background job for real. Sends one test notification.">Run self-test</button>
+      <button type="button" id="diag" title="A zip of recent logs and settings with addresses, user names and tokens replaced by placeholders, to attach to a GitHub issue.">Save bug report file</button>
+    </div>
+    <div class="job" id="job" hidden aria-live="polite"></div>
+  </section>
+
+  <!-- the ladder -->
+  <section id="ladder" class="panel" aria-labelledby="ladder-h">
+    <header>
+      <h2 id="ladder-h">When a disc won't read cleanly</h2>
+      <p class="muted">Each title climbs only as far as it needs. Good titles on the same disc are kept while a damaged one moves up.</p>
+    </header>
+    <p class="quick-note" id="quick-note" hidden><b>Quick mode:</b> only tier 1 is used, with fewer re-reads. A disc with read errors keeps its good titles, is ejected and goes on the Needs recovery list below. Switch to <b>Full recovery</b> and put it back in to finish it. Your tier settings are kept for full mode.</p>
+    <ol class="rungs">
+      <li class="rung" style="--c: var(--t1)" data-tier="1" data-on="true">
+        <div class="num"><b>1</b></div>
+        <div class="body">
+          <div class="head"><h3>Normal rip with retries</h3><span class="muted small">Always on</span></div>
+          <p class="desc muted small">MakeMKV re-reads a bad spot several times before giving up on it.</p>
+          <div class="costs"><span class="cost">Time: normal</span><span class="cost">Space: the rip</span><span class="cost">Risk: none</span></div>
+          <div class="opts"><label class="field"><span>Re-reads per bad spot</span><div class="unit"><input type="number" data-id="recovery.retry_count" min="0" max="200"></div></label>
+            <label class="field"><span>In quick mode</span><div class="unit"><input type="number" data-id="recovery.quick_retry_count" min="0" max="200"></div><span class="help">Fewer re-reads, so a damaged disc is set aside quickly.</span></label></div>
+        </div>
+      </li>
+      <li class="rung" style="--c: var(--t2)" data-tier="2">
+        <div class="num"><b>2</b></div>
+        <div class="body">
+          <div class="head"><h3>Slow the drive down</h3><label class="switch"><input type="checkbox" role="switch" data-id="recovery.tier2" aria-label="Use tier 2"></label></div>
+          <p class="desc muted small">Tries the title once more at about 2x speed. Scratched discs often read fine when spun slower.</p>
+          <div class="costs"><span class="cost">Time: 2–4× longer</span><span class="cost">Space: the rip</span><span class="cost">Risk: none</span></div>
+          <div class="opts"><label class="field"><span>Drive speed setting</span><input type="text" class="mono" data-id="recovery.tier2_speed" style="width:96px"><span class="help">MakeMKV format. 0=8 is about 2x.</span></label></div>
+        </div>
+      </li>
+      <li class="rung" style="--c: var(--t3)" data-tier="3">
+        <div class="num"><b>3</b></div>
+        <div class="body">
+          <div class="head"><h3>Image the whole disc</h3><label class="switch"><input type="checkbox" role="switch" data-id="recovery.tier3" aria-label="Use tier 3"></label></div>
+          <p class="desc muted small">ddrescue copies every readable sector into a disc image, then comes back for the hard ones. The title is ripped from the image.</p>
+          <p class="small tool-note" id="note-ddrescue" hidden>GNU ddrescue isn't installed, so this tier is skipped. It's optional: see Setup.</p>
+          <div class="costs"><span class="cost" data-level="high">Time: up to 4 hours</span><span class="cost" data-level="high">Space: one more disc's worth (about 45 GB for Blu-ray)</span><span class="cost">Risk: low</span></div>
+          <div class="opts">
+            <label class="field"><span>First pass limit</span><div class="unit"><input type="number" data-id="recovery.ddrescue_pass1_max_min" min="5"><em>min</em></div></label>
+            <label class="field"><span>Retry pass limit</span><div class="unit"><input type="number" data-id="recovery.ddrescue_pass2_max_min" min="0"><em>min</em></div></label>
+            <label class="switch" title="Reading the drive directly can need your Mac's administrator password"><input type="checkbox" role="switch" data-id="recovery.admin_prompt"><span>Ask for my password when needed</span></label>
+          </div>
+        </div>
+      </li>
+      <li class="rung" style="--c: var(--t4)" data-tier="4">
+        <div class="num"><b>4</b></div>
+        <div class="body">
+          <div class="head"><h3>Salvage what's left</h3><label class="switch"><input type="checkbox" role="switch" data-id="recovery.tier4" aria-label="Use tier 4"></label></div>
+          <p class="desc muted small">Ignores read errors, skips past damage and joins the pieces. Expect a glitch or a few missing seconds where the disc is damaged. These go to the review folder for a look.</p>
+          <p class="small tool-note" id="note-ffmpeg" hidden>FFmpeg isn't installed, so the salvage step is skipped. It's optional: see Setup.</p>
+          <div class="costs"><span class="cost">Time: minutes</span><span class="cost">Space: the rip</span><span class="cost" data-level="high">Risk: glitches near damage</span></div>
+          <div class="opts">
+            <label class="field"><span>Skip ahead by</span><div class="unit"><input type="number" data-id="recovery.salvage_skip_sec" min="1"><em>sec</em></div></label>
+            <label class="field"><span>Most pieces</span><div class="unit"><input type="number" data-id="recovery.salvage_max_parts" min="1"></div></label>
+          </div>
+        </div>
+      </li>
+    </ol>
+    <p class="ladder-end" id="ladder-end"></p>
+    <div class="opts" style="margin:12px 0 0 58px;display:flex;gap:12px 16px;flex-wrap:wrap;align-items:end">
+      <label class="switch" title="A damaged disc waits in the drive and finishes at night; titles that rip fine are copied straight away"><input type="checkbox" role="switch" data-id="recovery.slow_tiers_overnight"><span>Save tiers 3 and 4 for the night</span></label>
+      <span id="night-times" class="unit"><input type="text" class="mono" data-id="recovery.overnight_start" style="width:70px" aria-label="Night starts"><em>to</em><input type="text" class="mono" data-id="recovery.overnight_end" style="width:70px" aria-label="Night ends"></span>
+    </div>
+    <div class="needs" id="needs-box" hidden>
+      <b>Needs recovery</b> <span class="muted" id="needs-help"></span>
+      <ul id="needs"></ul>
+    </div>
+  </section>
+
+  <!-- TV disc naming -->
+  <section id="discs" class="panel" aria-labelledby="discs-h">
+    <header>
+      <h2 id="discs-h">Name a disc</h2>
+      <p class="muted small">TV episodes go into the library only when autorip knows the show and season. Pick a disc, say what it is, and it's filed by name from then on.</p>
+    </header>
+    <div class="field">
+      <span>When a TV disc has no name yet</span>
+      <div class="seg" role="radiogroup">
+        <label><input type="radio" name="unnamed" value="review" data-id="general.unnamed_tv"><span>Rip to the review folder</span></label>
+        <label><input type="radio" name="unnamed" value="ask" data-id="general.unnamed_tv"><span>Wait for a name</span></label>
+      </div>
+    </div>
+    <div class="field">
+      <div style="display:flex;justify-content:space-between;align-items:center"><span>Recent discs</span><button class="quiet" id="detect">Read the disc in the drive</button></div>
+      <ul class="disc-list" id="disc-list"></ul>
+    </div>
+    <form id="name-form" class="field" style="gap:12px" novalidate>
+      <label class="field"><span>Disc label</span><input type="text" class="mono" id="o-label" autocomplete="off" required><span class="help">As MakeMKV reports it. Picking a disc above fills this in.</span></label>
+      <label class="switch" id="exact-wrap" hidden title="Many discs share labels like DVD_VIDEO or DISC1. Leave this on so the name is used for this disc and no other."><input type="checkbox" id="o-exact" checked><span>Only this disc, not every disc with this label</span></label>
+      <div class="seg" role="radiogroup" aria-label="This disc is">
+        <label><input type="radio" name="kind" value="tv" checked><span>TV show</span></label>
+        <label><input type="radio" name="kind" value="movie"><span>Movie</span></label>
+        <label><input type="radio" name="kind" value="skip"><span>Never rip</span></label>
+      </div>
+      <div id="k-tv" style="display:grid;gap:10px">
+        <div class="field">
+          <div style="display:flex;justify-content:space-between;align-items:center"><label for="o-show" style="font-weight:550;font-size:13px">Show</label>
+            <button type="button" class="quiet" id="tmdb-find" hidden>Find on TMDB</button></div>
+          <input type="text" id="o-show" placeholder="Inuyasha (2000)" autocomplete="off">
+          <span class="linked" id="tmdb-linked" hidden><span id="tmdb-linked-text"></span><button type="button" id="tmdb-unlink" aria-label="Unlink from TMDB" title="Unlink">×</button></span>
+          <ul class="tmdb-results" id="tmdb-results" hidden></ul>
+          <span class="help">Used in file names: Inuyasha (2000) - S02E14.mkv</span>
+        </div>
+        <label class="field"><span>Folder name <em class="muted">(optional)</em></span><input type="text" id="o-folder" placeholder="Same as the show" autocomplete="off"><span class="help" id="o-folder-help">Only if the show's folder is named differently, e.g. Inuyasha.</span></label>
+        <div class="row">
+          <label class="field"><span>Season</span><input type="number" id="o-season" min="0" max="99" placeholder="1"></label>
+          <label class="field"><span>First episode on this disc</span><input type="number" id="o-start" min="1" max="999"><span class="help" id="o-start-help">Leave empty to continue from the last disc.</span></label>
+        </div>
+        <label class="field"><span>Episodes on this disc <em class="muted">(optional)</em></span><input type="number" id="o-episodes" min="1" max="99" style="width:96px"><span class="help">Only if autorip counts them wrong, for example when several episodes are stored as one long title. Titles autorip already counts as single episodes stay single; the extra episodes are shared out over the long titles by length. So 23, 23 and 46 minute titles with 5 entered become 1, 1 and 3.</span></label>
+      </div>
+      <label class="switch" id="set-wrap" hidden><input type="checkbox" id="o-set" checked><span id="set-text"></span></label>
+      <div id="k-movie" style="display:grid;gap:10px" hidden>
+        <div class="row">
+          <label class="field"><span>Title</span><input type="text" id="o-title" autocomplete="off"></label>
+          <label class="field"><span>Year</span><input type="number" id="o-year" min="1900" max="2100"></label>
+        </div>
+        <label class="field" id="tn-wrap"><span>Which title on the disc is the movie</span>
+          <select id="o-tn"><option value="">Let autorip pick</option></select>
+          <span class="help" id="tn-help">Only needed for discs that hide the film among look-alike titles.</span></label>
+        <label class="field"><span>Versions of the film</span>
+          <select id="o-ed"><option value="">Use the setting (Telling movies from TV)</option><option value="longest">Only the longest</option><option value="both">Every edition</option></select></label>
+      </div>
+      <label class="switch" id="requeue-wrap" hidden><input type="checkbox" id="o-requeue" checked><span>Rip this disc again now, using the name</span></label>
+      <label class="switch" id="cleanup-wrap" hidden><input type="checkbox" id="o-cleanup" checked><span id="cleanup-text"></span></label>
+      <p class="err small" id="o-err" style="color:var(--bad)" hidden></p>
+      <div><button class="primary" type="submit">Save disc name</button></div>
+    </form>
+    <details id="tmdb-settings">
+      <summary>Episode titles from TMDB</summary>
+      <div style="display:grid;gap:10px">
+        <p class="muted small">Optional. With a free key from <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">themoviedb.org</a>, episodes get their titles in the file name, and you're warned when a disc's episode numbers don't fit the season.</p>
+        <label class="switch"><input type="checkbox" role="switch" data-id="tmdb.enabled"><span>Look up episodes on TMDB</span></label>
+        <div class="field"><span>API key or read access token</span>
+          <div style="display:flex;gap:8px"><input type="password" id="tmdb-key" autocomplete="off" placeholder="Stored in your keychain"><button type="button" id="tmdb-key-save">Save to keychain</button></div></div>
+        <label class="switch"><input type="checkbox" role="switch" data-id="tmdb.episode_titles"><span>Add episode titles to file names</span></label>
+        <label class="field"><span>Language for titles</span><input type="text" class="mono" data-id="tmdb.language" style="width:110px" placeholder="en-US"></label>
+      </div>
+    </details>
+    <details>
+      <summary id="saved-sum">Saved names</summary>
+      <ul class="saved-names" id="saved-names"></ul>
+    </details>
+  </section>
+
+  <div class="lower">
+    <!-- library -->
+    <section class="panel" aria-labelledby="lib-h">
+      <header><h2 id="lib-h">Where rips go</h2></header>
+      <div class="seg" role="radiogroup" aria-label="Library type">
+        <label><input type="radio" name="libtype" value="smb" data-id="nas.type"><span>Network share</span></label>
+        <label><input type="radio" name="libtype" value="folder" data-id="nas.type"><span>Folder on this Mac or a drive</span></label>
+      </div>
+      <div id="lib-smb" style="display:grid;gap:10px">
+        <div class="row3">
+          <label class="field"><span>Server</span><input type="text" data-id="nas.server" placeholder="192.168.1.20" autocomplete="off"></label>
+          <label class="field"><span>Share</span><input type="text" data-id="nas.share" placeholder="media" autocomplete="off"></label>
+          <label class="field"><span>User name</span><input type="text" data-id="nas.user" autocomplete="off"></label>
+        </div>
+        <div class="field"><span>Password</span>
+          <div style="display:flex;gap:8px"><input type="password" id="nas-pw" autocomplete="new-password" placeholder="Stored in your keychain, never in a file"><button type="button" id="nas-pw-save">Save to keychain</button></div>
+          <span class="help" data-mac-only>Saving connects to the share right away. If macOS asks whether NetAuthAgent may use the password, choose Always Allow.</span>
+        </div>
+        <div><button type="button" class="quiet" id="lib-test">Test the connection</button></div>
+      </div>
+      <label class="field" id="lib-folder"><span>Library folder</span><input type="text" class="mono" data-id="nas.library_folder" placeholder="/Volumes/Media"><span class="help">Full path. An external drive must be plugged in when a disc is ripped.</span></label>
+      <div class="row3">
+        <label class="field"><span>Movies folder</span><input type="text" data-id="nas.movies_subdir"></label>
+        <label class="field"><span>TV folder</span><input type="text" data-id="nas.tv_subdir"></label>
+        <label class="field"><span>Review folder</span><input type="text" data-id="nas.review_subdir"><span class="help">Inside Movies</span></label>
+      </div>
+      <details>
+        <summary>Tell Plex or Emby about new rips</summary>
+        <div style="display:grid;gap:10px">
+          <label class="switch"><input type="checkbox" role="switch" data-id="plex.enabled"><span>Plex</span></label>
+          <div class="row"><label class="field"><span>Plex address</span><input type="text" class="mono" data-id="plex.url" placeholder="http://plex.local:32400"></label>
+            <div class="field"><span>Plex token</span><div style="display:flex;gap:8px"><input type="password" id="plex-token" placeholder="In your keychain"><button type="button" id="plex-token-save">Save</button></div></div></div>
+          <label class="switch"><input type="checkbox" role="switch" data-id="emby.enabled"><span>Emby</span></label>
+          <div class="row"><label class="field"><span>Emby address</span><input type="text" class="mono" data-id="emby.url" placeholder="http://emby.local:8096"></label>
+            <div class="field"><span>Emby API key</span><div style="display:flex;gap:8px"><input type="password" id="emby-key" placeholder="In your keychain"><button type="button" id="emby-key-save">Save</button></div></div></div>
+        </div>
+      </details>
+      <details>
+        <summary>Working space on this Mac</summary>
+        <div style="display:grid;gap:10px">
+          <label class="field"><span>Staging folder</span><input type="text" class="mono" data-id="general.staging_dir"><span class="help">Rips land here first, then are copied and checked.</span></label>
+          <label class="field"><span>Keep free beyond each rip</span><div class="unit"><input type="number" data-id="general.staging_reserve_gb" min="0"><em>GB</em></div></label>
+          <label class="switch"><input type="checkbox" role="switch" data-id="general.cleanup_staging"><span>Delete the staging copy once the library copy checks out</span></label>
+          <label class="switch"><input type="checkbox" role="switch" data-id="general.eject_when_done"><span>Eject the disc when it's done</span></label>
+        </div>
+      </details>
+      <details id="jf-box">
+        <summary>Jellyfin <span class="muted">(optional)</span></summary>
+        <div style="display:grid;gap:10px">
+          <label class="switch"><input type="checkbox" role="switch" data-id="jellyfin.enabled"><span>Use Jellyfin to look up movie years</span></label>
+          <div id="jf" style="display:grid;gap:10px">
+            <label class="field"><span>Jellyfin address</span><input type="text" class="mono" data-id="jellyfin.url" placeholder="http://192.168.1.20:8096"></label>
+            <div class="field"><span>API key</span>
+              <div style="display:flex;gap:8px"><input type="password" id="jf-key" autocomplete="off" placeholder="Jellyfin Dashboard, API Keys"><button type="button" id="jf-key-save">Save to keychain</button></div>
+            </div>
+            <label class="switch"><input type="checkbox" role="switch" data-id="jellyfin.refresh_library_after_rip"><span>Refresh the Jellyfin library after each rip</span></label>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <!-- notifications -->
+    <section class="panel" aria-labelledby="ntf-h">
+      <header><h2 id="ntf-h">Notifications</h2></header>
+      <label class="switch"><input type="checkbox" role="switch" data-id="notify.enabled"><span>Tell me when a disc finishes or needs attention</span></label>
+      <div id="ntf-body" style="display:grid;gap:12px">
+        <label class="switch"><input type="checkbox" role="switch" data-id="notify.macos_notification"><span>Mac notification</span></label>
+        <label class="switch"><input type="checkbox" role="switch" data-id="notify.local_chime"><span>Play a sound on this Mac</span></label>
+        <label class="switch"><input type="checkbox" role="switch" data-id="notify.home_assistant"><span>Home Assistant (to your phone)</span></label>
+        <label class="switch"><input type="checkbox" role="switch" data-id="quiet.enabled"><span>Quiet hours: no sounds</span></label>
+        <span id="quiet-times" class="unit"><input type="text" class="mono" data-id="quiet.start" style="width:70px" aria-label="Quiet hours start"><em>to</em><input type="text" class="mono" data-id="quiet.end" style="width:70px" aria-label="Quiet hours end"></span>
+        <label class="switch" data-mac-only title="When the Disc Autorip menu-bar app is running, it sends these as itself"><input type="checkbox" role="switch" data-id="notify.use_app"><span>Send through the menu-bar app when it's running</span></label>
+        <div id="ha" style="display:grid;gap:10px">
+          <div class="row">
+            <label class="field"><span>Home Assistant address</span><input type="text" class="mono" data-id="notify.ha_url" placeholder="http://homeassistant.local:8123"></label>
+            <label class="field"><span>Notify service</span><input type="text" class="mono" data-id="notify.ha_notify_service" placeholder="notify.mobile_app_my_phone"></label>
+          </div>
+          <div class="field"><span>Access token</span>
+            <div style="display:flex;gap:8px"><input type="password" id="ha-token" autocomplete="off" placeholder="Long-lived token from your HA profile"><button type="button" id="ha-token-save">Save to keychain</button></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- home assistant (mqtt) -->
+    <section class="panel" aria-labelledby="mq-h">
+      <header><h2 id="mq-h">Home Assistant</h2>
+        <p class="muted small">Shows Disc Autorip in Home Assistant as a device: status, progress, switches, buttons, and questions you can answer from your phone. Needs an MQTT broker, such as the Mosquitto add-on. See docs/home-assistant.md.</p></header>
+      <label class="switch"><input type="checkbox" role="switch" data-id="mqtt.enabled"><span>Connect to Home Assistant (MQTT)</span></label>
+      <div id="mq-body" style="display:grid;gap:10px">
+        <div class="row">
+          <label class="field"><span>Broker address</span><input type="text" class="mono" data-id="mqtt.host" placeholder="homeassistant.local"></label>
+          <label class="field"><span>Port</span><input type="number" data-id="mqtt.port" min="1" max="65535" style="width:96px"></label>
+        </div>
+        <label class="field"><span>MQTT user</span><input type="text" class="mono" data-id="mqtt.username" autocomplete="off" placeholder="disc-autorip"></label>
+        <div class="field"><span>Password</span>
+          <div style="display:flex;gap:8px"><input type="password" id="mq-pw" autocomplete="off" placeholder="The MQTT user's password"><button type="button" id="mq-pw-save">Save to keychain</button></div>
+        </div>
+        <label class="switch"><input type="checkbox" role="switch" data-id="mqtt.tls"><span>Use TLS (usually port 8883)</span></label>
+        <label class="switch"><input type="checkbox" role="switch" data-id="mqtt.notifications"><span>Send notifications to Home Assistant as events (for the phone blueprint)</span></label>
+        <div><button type="button" id="mq-test">Test connection</button></div>
+      </div>
+    </section>
+
+    <!-- tracks -->
+    <section class="panel" aria-labelledby="trk-h">
+      <header><h2 id="trk-h">Audio and subtitles</h2>
+        <p class="muted small">Dropping languages you don't need saves a lot of space on Blu-rays.</p></header>
+      <label class="field"><span>Audio languages to keep</span><input type="text" class="mono" data-id="tracks.audio_languages" placeholder="eng, jpn" autocomplete="off">
+        <span class="help">Three-letter codes. Leave empty to keep all audio. A title with none of these keeps all its audio.</span></label>
+      <div class="field"><span>Subtitles</span>
+        <div class="seg" role="radiogroup" aria-label="Subtitles">
+          <label><input type="radio" name="submode" value="all" data-id="tracks.subtitle_mode"><span>Keep all</span></label>
+          <label><input type="radio" name="submode" value="languages" data-id="tracks.subtitle_mode"><span>Only these</span></label>
+          <label><input type="radio" name="submode" value="none" data-id="tracks.subtitle_mode"><span>None</span></label>
+        </div></div>
+      <label class="field" id="sub-langs"><span>Subtitle languages</span><input type="text" class="mono" data-id="tracks.subtitle_languages" placeholder="eng" autocomplete="off"></label>
+      <label class="field"><span>Subtitles shown by default</span>
+        <select data-id="tracks.default_subtitles">
+          <option value="keep">As ripped</option><option value="forced">Forced only (signs, foreign-language lines)</option>
+          <option value="first">The first wanted language</option><option value="none">None</option></select>
+        <span class="help">The first audio language above also becomes the default audio. The file is edited in place.</span></label>
+    </section>
+
+    <!-- overnight upkeep -->
+    <section class="panel" aria-labelledby="up-h">
+      <header><h2 id="up-h">Overnight upkeep</h2>
+        <p class="muted small">Runs while the drive is idle between <input type="text" class="mono" data-id="maintenance.start" style="width:64px;padding:3px 6px" aria-label="Upkeep starts"> and <input type="text" class="mono" data-id="maintenance.end" style="width:64px;padding:3px 6px" aria-label="Upkeep ends">, and stops when a disc goes in.</p></header>
+      <label class="switch"><input type="checkbox" role="switch" data-id="integrity.enabled"><span>Check files for silent damage</span></label>
+      <label class="field" id="int-every"><span>Re-check each file every</span><div class="unit"><input type="number" data-id="integrity.verify_every_days" min="1"><em>days</em></div></label>
+      <label class="switch"><input type="checkbox" role="switch" data-id="compress.enabled"><span>Compress large rips to HEVC</span></label>
+      <div id="cmp-opts" class="row">
+        <label class="field"><span>Quality</span><div class="unit"><input type="number" data-id="compress.quality" min="1" max="100"><em>of 100</em></div></label>
+        <label class="field"><span>Files over</span><div class="unit"><input type="number" data-id="compress.min_size_gb" min="0" step="0.5"><em>GB</em></div></label>
+      </div>
+      <p class="help small" id="cmp-help">The original is replaced only after the new file is checked: same length, video and audio present, smaller, copied back and verified.</p>
+      <label class="switch"><input type="checkbox" role="switch" data-id="archive.enabled"><span>Also keep a full backup of each disc</span></label>
+      <label class="field" id="arc-kinds"><span>Back up</span><select data-id="archive.kinds"><option value="all">Every disc</option><option value="movie">Movies only</option><option value="tv">TV discs only</option></select>
+        <span class="help">Saved under _disc-archive in the library, right after the rip. A Blu-ray backup is the full size of the disc.</span></label>
+    </section>
+
+    <!-- detection -->
+    <section class="panel" aria-labelledby="det-h">
+      <header><h2 id="det-h">Telling movies from TV</h2></header>
+      <div class="row">
+        <label class="field"><span>Shortest movie</span><div class="unit"><input type="number" data-id="general.min_length_sec" data-scale="60" min="1"><em>min</em></div></label>
+        <label class="field"><span>Episodes needed</span><div class="unit"><input type="number" data-id="general.tv_episode_min_count" min="2"></div><span class="help">Similar-length titles that make a TV disc</span></label>
+      </div>
+      <div class="row">
+        <label class="field"><span>Episode length from</span><div class="unit"><input type="number" data-id="general.tv_episode_min_sec" data-scale="60" min="1"><em>min</em></div></label>
+        <label class="field"><span>to</span><div class="unit"><input type="number" data-id="general.tv_episode_max_sec" data-scale="60" min="1"><em>min</em></div></label>
+      </div>
+      <label class="field"><span>Discs with more than one version of the film</span>
+        <div class="seg" role="radiogroup" aria-label="Editions">
+          <label><input type="radio" name="editions" value="longest" data-id="movies.editions"><span>Rip the longest</span></label>
+          <label><input type="radio" name="editions" value="both" data-id="movies.editions"><span>Rip every edition</span></label>
+        </div></label>
+      <label class="field" id="ed-naming"><span>Edition names</span>
+        <select data-id="movies.edition_naming"><option value="plex">Plex: Title (Year) {edition-Extended}</option><option value="jellyfin">Jellyfin: Title (Year) - Extended</option></select></label>
+      <label class="switch" title="The old file is kept in the review folder until you delete it"><input type="checkbox" role="switch" data-id="movies.ask_to_upgrade"><span>Ask before upgrading a DVD copy to Blu-ray or 4K</span></label>
+      <details>
+        <summary>More</summary>
+        <div style="display:grid;gap:10px">
+          <div class="row">
+            <label class="field"><span>Same-length tolerance</span><div class="unit"><input type="number" data-id="general.tv_cluster_tolerance" data-pct min="1" max="90"><em>%</em></div></label>
+            <label class="field"><span>Episode split tolerance</span><div class="unit"><input type="number" data-id="general.split_duration_tolerance" data-pct min="1" max="90"><em>%</em></div></label>
+          </div>
+          <label class="switch" data-mac-only title="Stops macOS from ejecting a disc while the screen is locked"><input type="checkbox" role="switch" data-id="hold.enabled"><span>Keep the disc in while the screen is locked</span></label>
+          <label class="field"><span>Check the drive every</span><div class="unit"><input type="number" data-id="agent.poll_interval_sec" min="10"><em>sec</em></div></label>
+          <label class="field"><span>MakeMKV command-line tool</span><input type="text" class="mono" data-id="general.makemkvcon"></label>
+          <label class="field"><span>Background job name</span><input type="text" class="mono" data-id="agent.label"></label>
+          <label class="field" data-linux-only><span>Drive device</span><input type="text" class="mono" data-id="linux.device" placeholder="/dev/sr0 (found automatically)"></label>
+        </div>
+      </details>
+    </section>
+  </div>
+</main>
+
+<section class="activity" aria-labelledby="sea-h">
+  <div style="display:flex;align-items:center;gap:12px">
+    <h3 id="sea-h" class="muted" style="font-size:13px">Seasons in your library</h3>
+    <button type="button" class="quiet" id="cov-run">Check seasons</button>
+  </div>
+  <div id="cov" class="cov"></div>
+</section>
+
+<section class="activity" aria-labelledby="his-h">
+  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+    <h3 id="his-h" class="muted" style="font-size:13px">History</h3>
+    <input type="search" id="his-q" placeholder="Search discs, results, file names" style="max-width:320px" aria-label="Search history">
+  </div>
+  <ul class="history" id="his"></ul>
+</section>
+
+<section class="activity" aria-labelledby="act-h">
+  <h3 id="act-h" class="muted" style="font-size:13px">Latest activity</h3>
+  <pre id="log"></pre>
+</section>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<script>
+const TOKEN = "__TOKEN__";
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+let S = null, orig = {}, vals = {}, selectedDisc = null;
+
+async function api(path, body) {
+  const opt = { headers: { "X-Token": TOKEN } };
+  if (body !== undefined) { opt.method = "POST"; opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
+  const r = await fetch(path, opt);
+  let data = {}; try { data = await r.json(); } catch (e) {}
+  if (!r.ok && !data.errors) throw new Error(data.error || data.message || `Request failed (${r.status})`);
+  return Object.assign(data, { _status: r.status });
+}
+
+let toastTimer;
+function toast(msg, tone) {
+  const t = $("#toast"); t.textContent = msg; t.dataset.tone = tone || ""; t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.hidden = true, tone === "bad" ? 7000 : 3500);
+}
+
+/* ---------- settings binding ---------- */
+function shown(el, v) {
+  if (el.dataset.scale) return String(Math.round(Number(v) / Number(el.dataset.scale)));
+  if ("pct" in el.dataset) return String(Math.round(Number(v) * 100));
+  return v;
+}
+function stored(el, v) {
+  if (el.dataset.scale) return String(Math.round(Number(v) * Number(el.dataset.scale)));
+  if ("pct" in el.dataset) return String(Number(v) / 100);
+  return v;
+}
+function fill() {
+  for (const el of $$("[data-id]")) {
+    const v = vals[el.dataset.id]; if (v === undefined) continue;
+    if (el.type === "checkbox") el.checked = v === "true";
+    else if (el.type === "radio") el.checked = el.value === v;
+    else el.value = shown(el, v);
+  }
+  sync();
+}
+function readEl(el) {
+  if (el.type === "checkbox") return el.checked ? "true" : "false";
+  if (el.type === "radio") return el.checked ? el.value : undefined;
+  return stored(el, el.value.trim());
+}
+document.addEventListener("input", e => onEdit(e.target));
+document.addEventListener("change", e => onEdit(e.target));
+function onEdit(el) {
+  if (!el.dataset || !el.dataset.id) return;
+  const v = readEl(el); if (v === undefined) return;
+  vals[el.dataset.id] = v;
+  clearErr(el); sync();
+}
+function changed() { return Object.keys(vals).filter(k => vals[k] !== orig[k]); }
+function sync() {
+  $("#save").disabled = changed().length === 0;
+  // tier switches drive the ladder's look and its closing sentence
+  for (const r of $$(".rung")) {
+    const t = r.dataset.tier; if (t === "1") continue;
+    r.dataset.on = vals[`recovery.tier${t}`] === "true" && vals["recovery.mode"] !== "quick";
+  }
+  const on = [2, 3, 4].filter(t => vals[`recovery.tier${t}`] === "true");
+  const last = on.length ? Math.max(...on) : 1;
+  const skipped = [2, 3, 4].filter(t => t < last && !on.includes(t));
+  let end = last === 4 ? "A title that still fails after tier 4 is reported, and the rest of the disc is kept."
+          : `The ladder stops at tier ${last}. A title that fails there is reported as failed and nothing more is tried.`;
+  if (skipped.length) end += ` Tier ${skipped.join(" and ")} ${skipped.length > 1 ? "are" : "is"} skipped on the way up.`;
+  if (vals["recovery.tier3"] === "true") end += " Disc images are kept when anything on the disc didn't rip cleanly.";
+  $("#ladder-end").textContent = vals["recovery.mode"] === "quick" ? "In quick mode the ladder stops at tier 1." : end;
+  $("#quick-note").hidden = vals["recovery.mode"] !== "quick";
+  for (const r of $$('input[name=mode]')) r.checked = r.value === (vals["recovery.mode"] || "full");
+  const smb = vals["nas.type"] === "smb";
+  $("#lib-smb").hidden = !smb; $("#lib-folder").hidden = smb;
+  $("#ntf-body").hidden = vals["notify.enabled"] !== "true";
+  $("#ha").hidden = vals["notify.home_assistant"] !== "true";
+  $("#mq-body").hidden = vals["mqtt.enabled"] !== "true";
+  $("#sub-langs").hidden = vals["tracks.subtitle_mode"] !== "languages";
+  $("#int-every").hidden = vals["integrity.enabled"] !== "true";
+  $("#cmp-opts").hidden = $("#cmp-help").hidden = vals["compress.enabled"] !== "true";
+  $("#arc-kinds").hidden = vals["archive.enabled"] !== "true";
+  $("#ed-naming").hidden = vals["movies.editions"] !== "both";
+  $("#night-times").hidden = vals["recovery.slow_tiers_overnight"] !== "true";
+  $("#quiet-times").hidden = vals["quiet.enabled"] !== "true";
+  $("#jf").hidden = vals["jellyfin.enabled"] !== "true";
+  status();
+}
+function clearErr(el) {
+  el.removeAttribute("aria-invalid");
+  const f = el.closest(".field"); const e = f && f.querySelector(".err.auto"); if (e) e.remove();
+}
+function showErrs(errs) {
+  let first;
+  for (const [id, msg] of Object.entries(errs)) {
+    const el = $(`[data-id="${id}"]:not([type=radio])`) || $(`[data-id="${id}"]`);
+    if (!el) { toast(`${id}: ${msg}`, "bad"); continue; }
+    el.setAttribute("aria-invalid", "true");
+    const f = el.closest(".field") || el.parentElement;
+    const p = document.createElement("span"); p.className = "err auto"; p.textContent = msg; f.appendChild(p);
+    const det = el.closest("details"); if (det) det.open = true;
+    first = first || el;
+  }
+  if (first) first.focus();
+}
+
+$("#save").addEventListener("click", async () => {
+  const send = {}; for (const k of changed()) send[k] = vals[k];
+  $$(".err.auto").forEach(e => e.remove()); $$("[aria-invalid]").forEach(e => e.removeAttribute("aria-invalid"));
+  try {
+    const r = await api("/api/config", { values: send });
+    if (r.errors) { showErrs(r.errors); toast("Some settings need a fix before saving.", "bad"); return; }
+    load(r.state); toast("Saved" + (r.notes && r.notes.length ? `. ${r.notes.join(" ")}` : ""));
+  } catch (e) { toast(e.message, "bad"); }
+});
+window.addEventListener("beforeunload", e => { if (changed().length) { e.preventDefault(); e.returnValue = ""; } });
+$("#close").addEventListener("click", async () => {
+  if (changed().length && !confirm("You have unsaved changes. Close anyway?")) return;
+  orig = { ...vals };
+  try { await api("/api/action", { name: "quit" }); } catch (e) {}
+  document.body.innerHTML = '<p style="padding:40px;font:16px var(--sans)">Settings closed. You can close this tab. To change settings again, open disc-autorip (in the app, choose Open Settings from the disc icon in the menu bar). Discs are still ripped in the background.</p>';
+});
+
+/* ---------- status ---------- */
+function status() {
+  if (!S) return;
+  const st = $("#status"), tx = $("#status-text");
+  const agent = (S.checks.items || []).find(i => i.id === "agent");
+  let tone = "ok", text = "Watching for discs";
+  if (S.busy) { tone = "busy"; text = "Ripping a disc now"; }
+  else if (orig["general.enabled"] !== "true") { tone = "off"; text = "Off. Inserted discs are ignored"; }
+  else if (agent && agent.status !== "ok") { tone = "warn"; text = "Background job isn't running"; }
+  else if (orig["general.dry_run"] === "true") { tone = "warn"; text = "Practice mode. Discs are planned, not ripped"; }
+  st.dataset.tone = tone; tx.textContent = text;
+}
+
+/* ---------- setup checklist ---------- */
+function renderChecks() {
+  const items = (S.checks.items || []);
+  const ul = $("#checks"); ul.textContent = "";
+  const need = items.filter(i => i.status !== "off" && !i.optional);
+  $("#setup-count").textContent = `${need.filter(i => i.status === "ok").length} of ${need.length} ready`;
+  const brewable = S.checks.brew ? items.filter(i => i.brew && (i.status === "missing" || i.status === "warn")).map(i => i.brew) : [];
+  for (const t of ["ddrescue", "ffmpeg"]) { const i = items.find(x => x.id === t); $(`#note-${t}`).hidden = !(i && i.status === "warn"); }
+  for (const it of items) {
+    const li = document.createElement("li"); li.className = "check"; li.dataset.status = it.status;
+    li.innerHTML = `<span class="mark" aria-hidden="true">${it.status === "ok" ? '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 5.2l2 2L8 3" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>' : ""}</span>`;
+    const name = document.createElement("span"); name.className = "name";
+    name.textContent = it.label + (it.optional && it.status === "warn" ? " (optional, not installed)" : { ok: "", missing: " (missing)", warn: " (check)", off: " (not used)" }[it.status]);
+    li.appendChild(name);
+    if (it.fix) { const f = document.createElement("span"); f.className = "fix"; f.textContent = it.fix; li.appendChild(f); }
+    const acts = document.createElement("div"); acts.className = "acts";
+    if (it.brew && it.status !== "ok" && it.status !== "off" && S.checks.brew) acts.appendChild(btn(`Install with Homebrew`, () => brew([it.brew])));
+    if (it.url) { const a = document.createElement("a"); a.className = "btn"; a.href = it.url; a.target = "_blank"; a.rel = "noopener";
+                  a.textContent = it.id === "mkvtoolnix" ? "Download MKVToolNix" : "Download FFmpeg"; acts.appendChild(a); }
+    if (it.id === "ffmpeg" && it.status === "warn") acts.appendChild(btn("Open the tools folder", () => action("open_tools_folder")));
+    if (it.id === "makemkv" && it.status !== "ok") { const a = document.createElement("a"); a.className = "btn"; a.href = "https://www.makemkv.com/download/"; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Download MakeMKV"; acts.appendChild(a); }
+    if (it.id === "hold_disc" && it.status === "missing") acts.appendChild(btn("Build helper", () => action("build_hold")));
+    if (it.id === "agent") acts.appendChild(btn(it.status === "ok" ? "Reinstall" : "Install background job", () => action("install_agent")));
+    if (it.id === "agent" && it.status === "ok") acts.appendChild(btn("Remove", () => confirm("Stop ripping discs automatically and remove the background job?") && action("uninstall_agent")));
+    if (it.id === "nas_password" && it.status !== "ok") acts.appendChild(btn("Enter password", () => { $("#nas-pw").focus(); }));
+    if (it.id === "ha_token" && it.status !== "ok") acts.appendChild(btn("Enter token", () => { $("#ha-token").focus(); }));
+    if (it.id === "app" && it.status !== "ok") acts.appendChild(btn(it.status === "off" ? "Build app" : "Rebuild app", async () => {
+      const j = await runJob({ name: "build_app" });
+      if (j) { toast(j.rc === 0 ? "Disc Autorip is in your menu bar" : "The app didn't build. See the output.", j.rc === 0 ? "" : "bad");
+               const c = await api("/api/action", { name: "check" }); S.checks = c.checks; renderChecks(); }
+    }));
+    if (it.id === "tmdb_key" && it.status !== "ok") acts.appendChild(btn("Enter key", () => { $("#tmdb-settings").open = true; $("#tmdb-key").focus(); }));
+    if (it.id === "jellyfin_key" && it.status !== "ok") acts.appendChild(btn("Enter key", () => { $("#jf-box").open = true; $("#jf-key").focus(); }));
+    if (it.id === "permissions") {
+      acts.appendChild(btn(it.status === "ok" ? "Check again" : "Check permissions", checkPermissions));
+      const panes = [...new Set((it.results || []).filter(r => r.pane && (r.status === "blocked" || r.status === "warn")).map(r => r.pane))];
+      for (const p of panes) acts.appendChild(btn(PANE_NAMES[p] || "Open System Settings", () => openPane(p)));
+    }
+    if (acts.children.length) li.appendChild(acts);
+    ul.appendChild(li);
+  }
+  if (brewable.length > 1) {
+    const li = document.createElement("li"); li.className = "check"; li.innerHTML = '<span></span>';
+    const a = document.createElement("div"); a.className = "acts";
+    a.appendChild(btn(`Install all ${brewable.length} with Homebrew`, () => brew(brewable)));
+    li.appendChild(a);
+    const f = document.createElement("span"); f.className = "fix";
+    f.innerHTML = "Or in Terminal, from the disc-autorip folder: <code>brew bundle</code>";
+    li.appendChild(f); ul.appendChild(li);
+  }
+  if (!S.checks.brew && items.some(i => i.id === "ddrescue" && i.status === "warn")) {
+    const li = document.createElement("li"); li.className = "check"; li.innerHTML = '<span></span>';
+    const f = document.createElement("span"); f.className = "fix";
+    f.innerHTML = 'GNU ddrescue comes with the disc-autorip app. In a source install, get it with <a href="https://brew.sh" target="_blank" rel="noopener">Homebrew</a>, or leave tier 3 off.';
+    li.appendChild(f); ul.appendChild(li);
+  }
+}
+const PANE_KEY = { "Privacy_LocalNetwork": "local_network", "Privacy_FilesAndFolders": "files", "Privacy_AllFiles": "full_disk" };
+const PANE_NAMES = {};
+for (const [frag, key] of Object.entries(PANE_KEY)) PANE_NAMES[`x-apple.systempreferences:com.apple.preference.security?${frag}`] =
+  { local_network: "Open Local Network settings", files: "Open Files and Folders settings", full_disk: "Open Full Disk Access settings" }[key];
+async function openPane(url) {
+  const key = PANE_KEY[url.split("?")[1]];
+  try { await api("/api/action", { name: "open_pane", pane: key }); } catch (e) { toast(e.message, "bad"); }
+}
+async function checkPermissions() {
+  toast("Checking. If macOS asks for permission, choose Allow, then check again.");
+  try {
+    const r = await api("/api/action", { name: "permissions" });
+    if (r.checks) { S.checks = r.checks; renderChecks(); status(); }
+    const bad = (r.results || []).filter(x => x.status === "blocked" || x.status === "warn");
+    toast(bad.length ? bad.map(x => `${x.label}: ${x.detail}`).join(" ") : "Everything the background job needs is allowed.", bad.length ? "bad" : "");
+  } catch (e) { toast(e.message, "bad"); }
+}
+function btn(label, fn) { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.addEventListener("click", fn); return b; }
+async function action(name) {
+  try {
+    const r = await api("/api/action", { name });
+    toast(r.ok ? (r.message || "Done") : (r.message || "That didn't work"), r.ok ? "" : "bad");
+    if (r.checks) { S.checks = r.checks; renderChecks(); status(); }
+  } catch (e) { toast(e.message, "bad"); }
+}
+async function runJob(start, doneMsg) {
+  const r = await api("/api/action", start);
+  if (r.error) { toast(r.error, "bad"); return null; }
+  const box = $("#job"); box.hidden = false; box.textContent = "Starting…";
+  return new Promise(resolve => {
+    const poll = async () => {
+      const j = await api(`/api/job/${r.job}`);
+      box.textContent = `${j.title}\n` + j.lines.slice(-40).join("\n"); box.scrollTop = box.scrollHeight;
+      if (!j.done) return setTimeout(poll, 1000);
+      resolve(j);
+    };
+    poll();
+  });
+}
+$("#selftest").addEventListener("click", async () => {
+  const b = $("#selftest"); b.disabled = true; b.textContent = "Testing…";
+  try {
+    const j = await runJob({ name: "selftest" });
+    if (j) toast(j.rc === 0 ? "Self-test passed" : "Self-test found problems. See the FAIL lines.", j.rc === 0 ? "" : "bad");
+  } catch (e) { toast(e.message, "bad"); }
+  b.disabled = false; b.textContent = "Run self-test";
+});
+$("#diag").addEventListener("click", async () => {
+  const b = $("#diag"); b.disabled = true; b.textContent = "Collecting…";
+  try {
+    const r = await api("/api/action", { name: "diagnostics" });
+    if (r.error) throw new Error(r.error);
+    const res = await fetch(`/api/download/${r.name}`, { headers: { "X-Token": TOKEN } });
+    if (!res.ok) throw new Error("Couldn't download the file.");
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement("a"); a.href = url; a.download = r.name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    toast(`Saved ${r.name} to your Downloads. Personal details are replaced with placeholders; look it over before you share it.`);
+  } catch (e) { toast(e.message, "bad"); }
+  b.disabled = false; b.textContent = "Save bug report file";
+});
+async function brew(formulas) {
+  try {
+    const r = await api("/api/action", { name: "brew_install", formulas });
+    if (r.error) return toast(r.error, "bad");
+    const box = $("#job"); box.hidden = false; box.textContent = "Starting Homebrew…";
+    const poll = async () => {
+      const j = await api(`/api/job/${r.job}`);
+      box.textContent = `${j.title}\n` + j.lines.slice(-30).join("\n"); box.scrollTop = box.scrollHeight;
+      if (!j.done) return setTimeout(poll, 1200);
+      toast(j.rc === 0 ? "Installed" : "Homebrew reported a problem. See the output.", j.rc === 0 ? "" : "bad");
+      const c = await api("/api/action", { name: "check" }); S.checks = c.checks; renderChecks();
+    };
+    poll();
+  } catch (e) { toast(e.message, "bad"); }
+}
+
+/* ---------- secrets ---------- */
+async function saveSecret(kind, input) {
+  if (!input.value) { input.focus(); return toast("Type it in first.", "bad"); }
+  if (kind === "nas_password" && ["nas.server", "nas.user"].some(k => vals[k] !== orig[k]))
+    return toast("Save the server and user name first, then the password.", "bad");
+  try {
+    let r = await api("/api/secret", { kind, value: input.value });
+    if (r.confirm) r = await api("/api/secret", { kind, value: input.value, existing: confirm(r.confirm) ? "replace" : "keep" });
+    input.value = ""; toast(r.message, r.ok ? "" : "bad");
+    if (r.checks) { S.checks = r.checks; renderChecks(); }
+  } catch (e) { toast(e.message, "bad"); }
+}
+$("#nas-pw-save").addEventListener("click", () => saveSecret("nas_password", $("#nas-pw")));
+$("#ha-token-save").addEventListener("click", () => saveSecret("ha_token", $("#ha-token")));
+$("#jf-key-save").addEventListener("click", () => saveSecret("jellyfin_key", $("#jf-key")));
+$("#mq-pw-save").addEventListener("click", () => saveSecret("mqtt_password", $("#mq-pw")));
+$("#mq-test").addEventListener("click", async () => {
+  if (changed().some(k => k.startsWith("mqtt."))) return toast("Save your changes first, then test.", "bad");
+  try { const r = await api("/api/action", { name: "mqtt_test" }); toast(r.message || (r.ok ? "Connected." : "Couldn't connect."), r.ok ? "" : "bad"); }
+  catch (e) { toast(e.message, "bad"); }
+});
+$("#lib-test").addEventListener("click", async () => {
+  if (changed().some(k => k.startsWith("nas."))) return toast("Save your changes first, then test.", "bad");
+  try { const r = await api("/api/action", { name: "test_library" }); toast(r.message || (r.ok ? "Connected." : "Couldn't connect."), r.ok ? "" : "bad");
+        if (r.checks) { S.checks = r.checks; renderChecks(); } } catch (e) { toast(e.message, "bad"); }
+});
+
+/* ---------- discs and names ---------- */
+const RESULT = {
+  "needs-name": ["Needs a name", "attn"], "tv-review": ["In review folder", "attn"], "tv-partial": ["Some episodes failed", "bad"],
+  "tv-ripped": ["Filed", "done"], "ripped": ["Filed", "done"], "present": ["Already had it", "done"],
+  "rip-failed": ["Failed", "bad"], "deferred-recovery": ["Finishing tonight", "attn"], "needs-title": ["Which title?", "attn"], "no-space": ["Out of space", "bad"], "nas-stalled": ["Copy stalled", "bad"],
+  "nas-down": ["Library offline", "bad"], "ambiguous": ["Needs a name", "attn"], "unknown": ["Library unreadable", "bad"],
+  "no-name": ["Needs a name", "attn"], "no-feature": ["Nothing to rip", ""], "skip-override": ["Skipped", ""],
+  "needs-recovery": ["Needs recovery", "attn"], "needs-retry": ["Failed: put it back in", "bad"],
+  "upgrade-question": ["Upgrade? Waiting for you", "attn"], "upgraded": ["Upgraded", "done"],
+  "upgrade-review": ["Not upgraded: in review", "attn"], "kept-library-copy": ["Kept the library copy", "done"],
+  "copy-move-failed": ["Old copy couldn't be moved", "bad"],
+};
+function renderDiscs() {
+  const ul = $("#disc-list"); ul.textContent = "";
+  if (!S.discs.length) { ul.innerHTML = '<li class="empty">No discs yet. Insert one, or use “Read the disc in the drive”.</li>'; return; }
+  const attn = d => (RESULT[d.result] || [])[1] === "attn" ? 0 : 1;
+  for (const d of [...S.discs].sort((a, b) => attn(a) - attn(b))) {
+    const li = document.createElement("li"); const b = document.createElement("button"); b.type = "button";
+    b.setAttribute("aria-pressed", selectedDisc && selectedDisc.fp === d.fp ? "true" : "false");
+    const l = document.createElement("span"); l.className = "lbl"; l.textContent = d.label;
+    if (d.name && d.name !== d.label) { const n = document.createElement("span"); n.className = "muted"; n.style.fontFamily = "var(--sans)"; n.textContent = "  " + d.name; l.appendChild(n); }
+    const [txt, k] = RESULT[d.result] || [d.result, ""];
+    const t = document.createElement("span"); t.className = "tag"; t.dataset.k = k; t.textContent = txt;
+    b.append(l, t); b.title = `Last seen ${d.when.replace("T", " ")}`;
+    b.addEventListener("click", () => pickDisc(d)); li.appendChild(b); ul.appendChild(li);
+  }
+}
+function titleChoices() {
+  const sel = $("#o-tn"), keep = sel.value; sel.length = 1;
+  const c = (selectedDisc && selectedDisc.candidates) || [];
+  for (const t of c) {
+    const o = document.createElement("option"); o.value = t.id;
+    o.textContent = `Title ${t.id}, ${t.minutes} min` + (t.order_score === 0 ? ", plays in order" : `, jumps around ${t.order_score}×`);
+    sel.appendChild(o);
+  }
+  $("#tn-help").textContent = c.length ? `${c.length} titles look like the movie. The one that plays in order is usually right.`
+                                       : "Only needed for discs that hide the film among look-alike titles.";
+  if ([...sel.options].some(o => o.value === keep)) sel.value = keep;
+}
+function setUI() {
+  const d = selectedDisc, tv = $('input[name=kind]:checked').value === "tv";
+  const show = !!(d && d.set && tv);
+  $("#set-wrap").hidden = !show;
+  if (show) $("#set-text").textContent = `Use this name for the rest of the set too (${d.set.replace("#", "1, 2, 3…")}), numbering on from this disc`;
+}
+function cleanupUI() {
+  const files = (selectedDisc && selectedDisc.review_files) || [];
+  const show = files.length > 0 && !$("#requeue-wrap").hidden && $("#o-requeue").checked;
+  $("#cleanup-wrap").hidden = !show;
+  if (show) {
+    $("#cleanup-text").textContent = `Then delete its ${files.length} earlier ${files.length === 1 ? "copy" : "copies"} in the review folder, once the new rip is in the library`;
+    $("#cleanup-wrap").title = files.join("\n");
+  }
+}
+$("#o-requeue").addEventListener("change", cleanupUI);
+function pickDisc(d) {
+  selectedDisc = d; $("#o-label").value = d.label; $("#requeue-wrap").hidden = false; $("#exact-wrap").hidden = false;
+  setTimeout(() => { cleanupUI(); setUI(); titleChoices(); if ((d.candidates || []).length) setKind("movie"); });
+  const lc = x => (x || "").toLowerCase();
+  const ov = S.overrides.find(o => o.exact && lc(o.fp) === lc(d.fp))
+          || S.overrides.find(o => !o.exact && (lc(o.label) === lc(d.label) || (d.name && lc(o.label) === lc(d.name))));
+  $("#o-exact").checked = !ov || ov.exact;
+  if (ov) loadOverride(ov);
+  renderDiscs(); $("#o-show").focus();
+}
+function loadOverride(o) {   // o: {value, parsed} as the server read it from overrides.tsv
+  const p = o.parsed || {}, v = o.value;
+  const num = x => (x === null || x === undefined) ? "" : x;
+  if (p.kind === "skip") setKind("skip");
+  else if (p.kind === "tv") {
+    setKind("tv"); $("#o-show").value = p.show; $("#o-folder").value = p.folder || ""; $("#o-season").value = num(p.season);
+    $("#o-start").value = num(p.start); $("#o-episodes").value = num(p.episodes);
+    linkTmdb(p.tmdb || null, p.show); schedulePreview();
+  }
+  else {
+    setKind("movie");
+    const parts = v.split("|").map(x => x.trim()), nm = parts[0], y = /\((\d{4})\)$/.exec(nm);
+    $("#o-title").value = y ? nm.slice(0, y.index).trim() : nm; $("#o-year").value = y ? y[1] : "";
+    const opt = k => (parts.find(p => p.startsWith(k + "=")) || "").split("=")[1] || "";
+    titleChoices(); const tn = opt("title");
+    if (tn && ![...$("#o-tn").options].some(o => o.value === tn)) { const o = document.createElement("option"); o.value = tn; o.textContent = `Title ${tn}`; $("#o-tn").appendChild(o); }
+    $("#o-tn").value = tn; $("#o-ed").value = opt("editions");
+  }
+  nextEp();
+}
+/* ---------- TMDB ---------- */
+let tmdbId = null, tmdbLabel = "", seasonEps = null;
+function tmdbOn() { return orig["tmdb.enabled"] === "true"; }
+function tmdbUI() {
+  $("#tmdb-find").hidden = !tmdbOn();
+  $("#tmdb-linked").hidden = !tmdbId;
+  $("#tmdb-linked-text").textContent = tmdbId ? `Linked to TMDB: ${tmdbLabel || "#" + tmdbId}` : "";
+}
+function linkTmdb(id, label) { tmdbId = id; tmdbLabel = label; seasonEps = null; tmdbUI(); nextEp(); }
+$("#tmdb-unlink").addEventListener("click", () => linkTmdb(null, ""));
+$("#tmdb-find").addEventListener("click", async () => {
+  const q = $("#o-show").value.replace(/\(\d{4}\)\s*$/, "").trim();
+  if (!q) { $("#o-show").focus(); return toast("Type the show's name first.", "bad"); }
+  const ul = $("#tmdb-results"); ul.hidden = false; ul.innerHTML = '<li class="empty">Searching…</li>';
+  try {
+    const r = await api("/api/tmdb", { q });
+    if (r.error) throw new Error(r.error);
+    ul.textContent = "";
+    if (!r.results.length) { ul.innerHTML = '<li class="empty">No shows found. Try a shorter name.</li>'; return; }
+    for (const h of r.results) {
+      const li = document.createElement("li"); const b = document.createElement("button"); b.type = "button";
+      const t = document.createElement("span"); t.textContent = h.name + (h.year ? ` (${h.year})` : "");
+      const m = document.createElement("small"); m.textContent = h.overview || "";
+      b.append(t, m);
+      b.addEventListener("click", () => {
+        $("#o-show").value = h.name + (h.year ? ` (${h.year})` : "");
+        ul.hidden = true; linkTmdb(h.id, $("#o-show").value);
+      });
+      li.appendChild(b); ul.appendChild(li);
+    }
+  } catch (e) { ul.hidden = true; toast(e.message, "bad"); }
+});
+$("#tmdb-key-save").addEventListener("click", () => saveSecret("tmdb_token", $("#tmdb-key")));
+$("#plex-token-save").addEventListener("click", () => saveSecret("plex_token", $("#plex-token")));
+$("#emby-key-save").addEventListener("click", () => saveSecret("emby_key", $("#emby-key")));
+async function seasonPreview() {
+  const season = $("#o-season").value;
+  if (!tmdbOn() || !tmdbId || season === "") { seasonEps = null; return; }
+  try {
+    const r = await api("/api/tmdb", { id: tmdbId, season });
+    seasonEps = r.error ? null : r.episodes;
+  } catch (e) { seasonEps = null; }
+}
+
+function setKind(k) { $$('input[name=kind]').forEach(r => r.checked = r.value === k); kindUI(); }
+function kindUI() {
+  const k = $('input[name=kind]:checked').value;
+  $("#k-tv").hidden = k !== "tv"; $("#k-movie").hidden = k !== "movie";
+}
+$$('input[name=kind]').forEach(r => r.addEventListener("change", () => { kindUI(); setUI(); }));
+function unpick() { selectedDisc = null; $("#requeue-wrap").hidden = true; $("#exact-wrap").hidden = true; cleanupUI(); setUI(); renderDiscs(); }
+$("#o-label").addEventListener("input", () => { if (selectedDisc && $("#o-label").value !== selectedDisc.label) unpick(); });
+function norm(s) { return s.toLowerCase().replace(/\(\d{4}\)/g, "").trim().replace(/^(the|a|an)\s+/, "").replace(/&/g, "and").replace(/[^a-z0-9]+/g, ""); }
+function nextEp() {
+  const show = $("#o-show").value.trim(), season = $("#o-season").value;
+  const help = $("#o-start-help");
+  if (!show || season === "") { help.textContent = "Leave empty to continue from the last disc."; return; }
+  const n = S.counters[`${norm(show)}|S${String(+season).padStart(2, "0")}`] || 1;
+  const typed = +$("#o-start").value || 0, at = typed || n;
+  let text = typed ? "" : (n > 1 ? `Leave empty to continue at episode ${n}.` : "Leave empty to start at episode 1.");
+  if (seasonEps && seasonEps.length) {
+    const ep = seasonEps.find(e => e.n === at);
+    text += ` TMDB lists ${seasonEps.length} episodes in season ${+season}.`;
+    if (ep) text += ` Episode ${at} is “${ep.title}”.`;
+    else text += ` There's no episode ${at}; check the season and first episode.`;
+  }
+  help.textContent = text.trim();
+}
+let previewTimer;
+function schedulePreview() { clearTimeout(previewTimer); previewTimer = setTimeout(async () => { await seasonPreview(); nextEp(); }, 350); }
+$("#o-show").addEventListener("input", () => { if (tmdbId && $("#o-show").value !== tmdbLabel) linkTmdb(null, ""); nextEp(); });
+$("#o-season").addEventListener("input", () => { nextEp(); schedulePreview(); });
+$("#o-start").addEventListener("input", nextEp);
+$("#name-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const err = $("#o-err"); err.hidden = true;
+  const kind = $('input[name=kind]:checked').value;
+  const body = { label: $("#o-label").value.trim(), kind, show: $("#o-show").value, season: $("#o-season").value,
+    start: $("#o-start").value, folder: $("#o-folder").value, episodes: $("#o-episodes").value,
+    title: $("#o-title").value, year: $("#o-year").value, tmdb: tmdbId || "",
+    title_number: $("#o-tn").value, editions: $("#o-ed").value };
+  body.whole_set = !$("#set-wrap").hidden && $("#o-set").checked;
+  if (selectedDisc) { body.fp = selectedDisc.fp; body.exact = $("#o-exact").checked; body.requeue = !$("#requeue-wrap").hidden && $("#o-requeue").checked;
+    body.cleanup = body.requeue && !$("#cleanup-wrap").hidden && $("#o-cleanup").checked; }
+  try {
+    const r = await api("/api/override", body);
+    if (r.error) { err.textContent = r.error; err.hidden = false; return; }
+    S.overrides = r.overrides; if (r.discs) S.discs = r.discs; renderSaved(); renderDiscs();
+    toast(`Saved: ${body.label}${body.exact ? " (this disc)" : ""} is ${r.value}.` + (r.set ? ` The other discs of the set will follow on.` : "") + (r.requeued ? " It will be ripped again in a moment." : ""));
+  } catch (e2) { err.textContent = e2.message; err.hidden = false; }
+});
+function renderSaved() {
+  const ul = $("#saved-names"); ul.textContent = "";
+  $("#saved-sum").textContent = `Saved names (${S.overrides.length})`;
+  if (!S.overrides.length) { ul.innerHTML = '<li class="muted">None yet.</li>'; return; }
+  for (const o of S.overrides) {
+    const li = document.createElement("li");
+    const c = document.createElement("code"); c.textContent = `${o.set ? o.label.replace("#", "*") + " (whole set)" : o.label}${o.exact ? " (this disc only)" : ""} → ${o.value}`;
+    c.title = o.exact ? `Disc fingerprint: ${o.fp}` : `Every disc labeled ${o.label}`;
+    const edit = btn("Edit", () => {
+      const d = o.exact && S.discs.find(x => x.fp.toLowerCase() === o.fp.toLowerCase());
+      if (d) pickDisc(d);
+      else if (o.exact) { unpick(); selectedDisc = { fp: o.fp, label: o.label }; $("#o-label").value = o.label; $("#exact-wrap").hidden = false; $("#o-exact").checked = true; }
+      else { unpick(); $("#o-label").value = o.label; }
+      loadOverride(o); $("#o-label").focus();
+    });
+    const rm = btn("Remove", async () => {
+      const r = await api("/api/override", { key: o.key, remove: true }); S.overrides = r.overrides; renderSaved(); toast(`Removed the name for ${o.label}`);
+    });
+    edit.className = rm.className = "quiet";
+    const a = document.createElement("span"); a.style.display = "flex";
+    if (o.set) a.append(rm); else a.append(edit, rm);   // a whole-set entry is changed by naming one of its discs
+    li.append(c, a); ul.appendChild(li);
+  }
+}
+$("#detect").addEventListener("click", async () => {
+  const b = $("#detect"); b.disabled = true; b.textContent = "Reading…";
+  try {
+    const r = await api("/api/action", { name: "detect_disc" });
+    if (!r.label) toast(r.message || "No disc found.", "bad");
+    else {
+      const known = S.discs.find(d => d.label === r.label);
+      if (known) pickDisc(known);
+      else { unpick(); $("#o-label").value = r.label; $("#o-show").focus(); }
+      toast(`The disc in the drive is ${r.label}`);
+    }
+  } catch (e) { toast(e.message, "bad"); }
+  b.disabled = false; b.textContent = "Read the disc in the drive";
+});
+
+/* ---------- now ripping + eject ---------- */
+const TIER_COLOR = { 1: "var(--t1)", 2: "var(--t2)", 3: "var(--t3)", 4: "var(--t4)" };
+function dur(sec) {
+  if (sec == null) return "";
+  if (sec < 90) return "less than 2 min";
+  const m = Math.round(sec / 60);
+  return m < 90 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+function renderNow() {
+  const pr = S.busy ? (S.progress || { stage: "Working" }) : null;
+  const box = $("#now"); box.hidden = !pr;
+  renderEject();
+  if (!pr) return;
+  const c = TIER_COLOR[pr.tier] || "var(--laser)";
+  box.style.setProperty("--c", c);
+  $("#now-h").textContent = pr.title ? `Ripping ${pr.title}` : "Ripping";
+  $("#now-disc").textContent = [pr.disc, pr.disc_name && pr.disc_name !== pr.disc ? pr.disc_name : ""].filter(Boolean).join("  ");
+  const chip = $("#now-tier"); chip.hidden = !(pr.tier > 1);
+  if (pr.tier > 1) { chip.textContent = `Recovery tier ${pr.tier}`; chip.style.setProperty("--c", c); }
+  const bar = $("#now-bar"), has = typeof pr.pct === "number";
+  bar.dataset.indet = String(!has);
+  bar.firstElementChild.style.width = has ? `${pr.pct}%` : "";
+  if (has) bar.setAttribute("aria-valuenow", String(Math.round(pr.pct))); else bar.removeAttribute("aria-valuenow");
+  const parts = [];
+  if (has) parts.push(`<b>${Math.floor(pr.pct)}%</b>`);
+  if (pr.eta_sec != null) parts.push(`about ${dur(pr.eta_sec)} left`);
+  if (pr.elapsed != null) parts.push(`${dur(pr.elapsed)} so far`);
+  $("#now-nums").innerHTML = parts.join(", ");
+  $("#now-stage").textContent = pr.stage || "Working";
+  $("#now-detail").textContent = pr.detail ? `. ${pr.detail}` : "";
+  if (pr.age > 120) $("#now-detail").textContent += `. No update for ${dur(pr.age)}; a slow read on a damaged disc can look like this.`;
+}
+function renderEject() {
+  const b = $("#eject");
+  if (S.busy) { b.disabled = true; b.title = "Can't eject while a disc is being ripped"; }
+  else if (S.drive === "empty") { b.disabled = true; b.title = "The drive is empty"; }
+  else { b.disabled = false; b.title = "Eject the disc"; }
+}
+$("#eject").addEventListener("click", async () => {
+  const b = $("#eject"); b.disabled = true;
+  try {
+    const r = await api("/api/action", { name: "eject" });
+    S.drive = r.drive || S.drive; toast(r.ok ? "Ejected" : (r.message || "The disc didn't eject"), r.ok ? "" : "bad");
+  } catch (e) { toast(e.message, "bad"); }
+  renderEject();
+});
+
+/* ---------- history ---------- */
+const STATUS_WORD = { clean: "clean", recovered: "recovered from a disc image", salvaged: "salvaged", failed: "failed" };
+async function loadHistory() {
+  try {
+    const r = await api("/api/action", { name: "history", q: $("#his-q").value });
+    const ul = $("#his"); ul.textContent = "";
+    if (!r.entries.length) { ul.innerHTML = `<li class="muted small">${$("#his-q").value ? "Nothing matches." : "No discs yet."}</li>`; return; }
+    for (const e of r.entries) {
+      const li = document.createElement("li"); const det = document.createElement("details"); const sum = document.createElement("summary");
+      const t = document.createElement("time"); t.textContent = e.when.replace("T", " ").slice(0, 16);
+      const l = document.createElement("span"); l.className = "lbl"; l.textContent = e.name && e.name !== e.label ? `${e.label}  ${e.name}` : e.label;
+      const [txt, k] = RESULT[e.result] || [e.result, ""];
+      const tag = document.createElement("span"); tag.className = "tag"; tag.dataset.k = k; tag.textContent = txt;
+      sum.append(t, l, tag); det.appendChild(sum);
+      const body = document.createElement("div"); body.className = "body";
+      const p = document.createElement("p"); p.className = "muted";
+      p.textContent = `${e.kind === "tv" ? "TV disc" : e.kind === "movie" ? "Movie" : "Disc"}` + (e.minutes != null ? `, ${e.minutes} min` : "");
+      body.appendChild(p);
+      for (const ti of e.titles || []) {
+        const d = document.createElement("div");
+        d.textContent = `Title ${ti.id}: ${STATUS_WORD[ti.status] || ti.status}` + (ti.tier > 1 ? ` at tier ${ti.tier}` : "") + (ti.errors ? ` (${ti.errors})` : "");
+        body.appendChild(d);
+      }
+      for (const f of e.files || []) { const c = document.createElement("code"); c.textContent = f; body.appendChild(c); }
+      det.appendChild(body); li.appendChild(det); ul.appendChild(li);
+    }
+  } catch (e) { /* history is optional; ignore */ }
+}
+let hisTimer; $("#his-q").addEventListener("input", () => { clearTimeout(hisTimer); hisTimer = setTimeout(loadHistory, 250); });
+
+/* ---------- seasons ---------- */
+function compact(n) { const o = []; for (let i = 0; i < n.length;) { let j = i; while (j + 1 < n.length && n[j + 1] === n[j] + 1) j++; o.push(i === j ? `${n[i]}` : `${n[i]}–${n[j]}`); i = j + 1; } return o.join(", "); }
+$("#cov-run").addEventListener("click", async () => {
+  const b = $("#cov-run"), box = $("#cov"); b.disabled = true; b.textContent = "Checking…";
+  try {
+    const r = await api("/api/action", { name: "coverage" });
+    if (r.error) throw new Error(r.error);
+    box.textContent = "";
+    if (!r.seasons.length) box.innerHTML = '<p class="muted small">No TV episodes in the library yet.</p>';
+    for (const x of r.seasons) {
+      const total = x.expected || (x.have.length + x.missing.length);
+      const div = document.createElement("div"); div.className = "cov-row"; div.dataset.missing = String(x.missing.length > 0);
+      const t = document.createElement("span");
+      t.textContent = `${x.show}, season ${x.season}: ${x.have.length} of ${total}` + (x.source === "tmdb" ? "" : " so far");
+      const bar = document.createElement("div"); bar.className = "bar"; bar.innerHTML = "<i></i>";
+      bar.firstChild.style.width = `${Math.min(100, 100 * x.have.length / Math.max(1, total))}%`;
+      const m = document.createElement("small");
+      m.textContent = x.missing.length ? `Missing ${compact(x.missing)}` : (x.source === "tmdb" ? "Complete" : "No gaps (link the show on TMDB to know the season's length)");
+      div.append(t, bar, m); box.appendChild(div);
+    }
+  } catch (e) { toast(e.message, "bad"); }
+  b.disabled = false; b.textContent = "Check seasons";
+});
+
+/* ---------- load and refresh ---------- */
+/* Linux: the same screen, with the Mac-only switches hidden and the words that name Mac parts changed. */
+const LINUX_WORDS = [[/your Mac's administrator password/g, "read access to the drive"], [/on this Mac or a drive/g, "on this computer or a drive"],
+  [/this Mac/g, "this computer"], [/Mac notification/g, "Desktop notification"], [/your keychain|the keychain/g, "your keyring"],
+  [/keychain/g, "keyring"], [/Finder/g, "your file manager"]];
+let platformDone = false;
+function adaptPlatform(p) {
+  document.documentElement.dataset.platform = p;
+  if (p !== "linux") document.querySelectorAll("[data-linux-only]").forEach(e => e.hidden = true);
+  if (p !== "linux" || platformDone) return; platformDone = true;
+  document.querySelectorAll("[data-mac-only]").forEach(e => e.hidden = true);
+  const swap = t => LINUX_WORDS.reduce((x, [re, w]) => x.replace(re, w), t);
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n; (n = walk.nextNode());) { const t = swap(n.nodeValue); if (t !== n.nodeValue) n.nodeValue = t; }
+  document.querySelectorAll("[placeholder],[title]").forEach(e => {
+    for (const a of ["placeholder", "title"]) if (e.hasAttribute(a)) e.setAttribute(a, swap(e.getAttribute(a)));
+  });
+}
+function load(state) {
+  adaptPlatform(state.platform || "darwin");
+  S = state; orig = { ...state.values }; vals = { ...state.values };
+  fill(); renderChecks(); renderDiscs(); renderSaved(); renderLog(); renderNow(); tmdbUI(); loadHistory(); renderNeeds(); renderAsk();
+}
+/* ---------- recovery mode (one click, saved at once) ---------- */
+for (const r of $$('input[name=mode]')) r.addEventListener("change", async () => {
+  const mode = r.value, prev = orig["recovery.mode"];
+  try {
+    const res = await api("/api/config", { values: { "recovery.mode": mode } });
+    if (res.errors) throw new Error(Object.values(res.errors).join(" "));
+    orig["recovery.mode"] = vals["recovery.mode"] = mode; sync(); renderNeeds();
+    toast(mode === "quick" ? "Quick mode: tier 1 only, from the next disc. Discs with errors are set aside."
+                           : "Full recovery: every tier that's on, from the next disc." + (S.needs.length ? " Put the set-aside discs back in." : ""));
+  } catch (e) { vals["recovery.mode"] = prev; sync(); toast(e.message, "bad"); }
+});
+function renderNeeds() {
+  const n = S.needs || [], ul = $("#needs"); ul.textContent = "";
+  $("#needs-box").hidden = !n.length;
+  $("#needs-help").textContent = vals["recovery.mode"] === "quick" ? "Switch to Full recovery, then put a disc back in." : "Put a disc back in to finish its recovery.";
+  for (const d of n) {
+    const li = document.createElement("li");
+    const t = document.createElement("span"); t.textContent = `${d.name || d.label} (${d.titles.length} title${d.titles.length === 1 ? "" : "s"})`;
+    t.title = `${d.label}, set aside ${d.when.replace("T", " ")}`;
+    const extra = [];
+    if (d.stopped) {   // came back in full mode but stopped before ripping (library down, no space...)
+      const s = document.createElement("span"); s.className = "muted small";
+      s.textContent = ` last try stopped: ${(RESULT[d.stopped] || [d.stopped])[0]}`; t.append(s);
+      const again = btn("Try again", async () => {
+        const r = await api("/api/requeue", { fp: d.fp }); S.discs = r.discs; refresh();
+      });
+      again.className = "quiet"; extra.push(again);
+    }
+    const f = btn("Forget", async () => {
+      if (!confirm(`Forget ${d.name || d.label}? If you put it back in, it will be ripped from the start.`)) return;
+      const r = await api("/api/requeue", { fp: d.fp, forget: true }); S.discs = r.discs; S.needs = S.needs.filter(x => x.fp !== d.fp); renderNeeds(); renderDiscs();
+    });
+    f.className = "quiet"; li.append(t, ...extra, f); ul.appendChild(li);
+  }
+}
+function renderAsk() {
+  const q = S.questions || [], k = S.kept || [];
+  $("#ask").hidden = !q.length && !k.length;
+  const ul = $("#questions"); ul.textContent = "";
+  for (const d of q) {
+    const li = document.createElement("li"), p = document.createElement("p");
+    p.textContent = d.text || `${d.name}: a better copy is in the drive.`;
+    p.title = `${d.label}, asked ${d.when.replace("T", " ")}. Library file: ${d.library_file}`;
+    if (d.decision) {
+      const s = document.createElement("span"); s.className = "muted small";
+      s.textContent = d.decision === "upgrade" ? " Answered: upgrade. It starts when the disc is in the drive."
+                                               : " Answered: keep. The disc is ejected when it's in the drive.";
+      p.append(s); li.append(p); ul.appendChild(li); continue;
+    }
+    const answer = choice => async () => {
+      try { const r = await api("/api/upgrade", { fp: d.fp, choice }); S.questions = r.questions; S.kept = r.kept; renderAsk(); toast(r.message); }
+      catch (e) { toast(e.message, "bad"); }
+    };
+    const up = btn("Upgrade", answer("upgrade")); up.className = "primary";
+    const keep = btn("Keep the library copy", answer("keep"));
+    li.append(p, up, keep);
+    if (!d.exact) {
+      const nm = btn("It's a different film", () => { const x = S.discs.find(z => z.fp === d.fp); if (x) { pickDisc(x); $("#discs").scrollIntoView({ behavior: "smooth" }); } });
+      nm.className = "quiet"; li.append(nm);
+    }
+    ul.appendChild(li);
+  }
+  $("#kept-box").hidden = !k.length;
+  const kl = $("#kept"); kl.textContent = "";
+  for (const d of k) {
+    const li = document.createElement("li"), p = document.createElement("p");
+    p.append(`${d.name}: old copy at `); const c = document.createElement("code"); c.textContent = d.kept_at; p.append(c);
+    const del = btn("It plays fine: delete the old copy", async () => {
+      if (!confirm(`Delete the old copy of ${d.name}?\n${d.kept_at}\n\nThis can't be undone.`)) return;
+      try { const r = await api("/api/kept-copy", { fp: d.fp }); S.questions = r.questions; S.kept = r.kept; renderAsk(); toast(r.message); }
+      catch (e) { toast(e.message, "bad"); }
+    });
+    del.className = "quiet"; li.append(p, del); kl.appendChild(li);
+  }
+}
+function renderLog() { $("#log").textContent = (S.log || []).join("\n") || "Nothing yet."; }
+async function refresh() {
+  try {
+    const r = await api("/api/status"); S.busy = r.busy; S.log = r.log; S.progress = r.progress; S.drive = r.drive;
+    renderNow();
+    if (JSON.stringify(r.discs) !== JSON.stringify(S.discs)) { S.discs = r.discs; renderDiscs(); }
+    if (JSON.stringify(r.needs) !== JSON.stringify(S.needs)) { S.needs = r.needs; renderNeeds(); }
+    if (JSON.stringify([r.questions, r.kept]) !== JSON.stringify([S.questions, S.kept])) { S.questions = r.questions; S.kept = r.kept; renderAsk(); }
+    if (r.mode && r.mode !== orig["recovery.mode"]) {   // switched from the menu bar
+      orig["recovery.mode"] = r.mode; vals["recovery.mode"] = r.mode; sync(); renderNeeds();
+    }
+    renderLog(); status();
+  } catch (e) {}
+}
+api("/api/state").then(st => {
+  load(st);
+  const want = new URLSearchParams(location.search).get("fp");     // from a notification's "Name this disc"
+  const d = want && S.discs.find(x => x.fp === want);
+  if (d) { pickDisc(d); $("#discs").scrollIntoView({ behavior: "smooth", block: "start" }); }
+  api("/api/action", { name: "update_check" }).then(r => {
+    const u = r.update; if (!u || !u.newer) return;
+    const a = $("#update"); a.href = u.url; a.textContent = `Version ${u.latest} is available`; a.hidden = false;
+  }).catch(() => {});
+}).catch(e => toast(e.message, "bad"));
+(function loop() { refresh().finally(() => setTimeout(loop, S && S.busy ? 2000 : 5000)); })();
+</script>
+</body>
+</html>

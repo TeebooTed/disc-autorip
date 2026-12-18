@@ -1,0 +1,141 @@
+name: test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.x"]     # oldest supported, and the newest release
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Lint (undefined names, unused imports)
+        run: |
+          python -m pip install --quiet pyflakes
+          python -m pyflakes autorip.py autorip_settings.py tests
+          python -m pyflakes $(ls -d disc_autorip 2>/dev/null)
+
+      - name: Unit tests
+        run: python -m unittest discover -v tests
+
+      - name: Build hold_disc
+        run: clang -O2 -Wall -o tools/hold_disc tools/hold_disc.c -framework DiskArbitration -framework CoreFoundation
+
+      - name: Run hold_disc with a state folder
+        # It should write its pid file into the folder it was given, run for the 2 seconds asked, and remove it.
+        run: |
+          state="$RUNNER_TEMP/state"; mkdir -p "$state"
+          ./tools/hold_disc 2 0 "$state" &
+          sleep 1
+          test -f "$state/hold_disc.pid" || { echo "no pid file in $state"; exit 1; }
+          wait $!
+          test ! -f "$state/hold_disc.pid" || { echo "pid file left behind"; exit 1; }
+
+      - name: Build the menu-bar app
+        run: |
+          python autorip.py --build-app --app-dir "$RUNNER_TEMP/apps" --no-launch
+          app="$RUNNER_TEMP/apps/Disc Autorip.app"
+          plutil -lint "$app/Contents/Info.plist"
+          codesign --verify --verbose "$app"
+          /usr/libexec/PlistBuddy -c "Print :DiscAutoripData" "$app/Contents/Info.plist"
+
+      - name: Menu-bar app starts and picks up a hand-off
+        # Runners have a logged-in session, so the app can run. Kept non-blocking in case a runner image lacks one.
+        continue-on-error: true
+        run: |
+          app="$RUNNER_TEMP/apps/Disc Autorip.app"
+          open "$app"
+          for i in $(seq 30); do test -f state/app.heartbeat && break; sleep 1; done
+          test -f state/app.heartbeat || { echo "no heartbeat from the app"; cat logs/app.log 2>/dev/null; exit 1; }
+          mkdir -p state/outbox && echo '{"title":"CI","message":"hello","mac":false}' > state/outbox/1.json
+          for i in $(seq 10); do test -f state/outbox/1.json || break; sleep 1; done
+          test ! -f state/outbox/1.json || { echo "the app didn't take the hand-off"; exit 1; }
+          cat logs/app.log
+          pkill -x DiscAutorip || true
+
+      - name: Install the Brewfile
+        if: matrix.python == '3.x'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: brew bundle --file Brewfile
+
+      - name: Setup check runs and reports
+        run: |
+          cp config.example.ini config.ini
+          set +e; python autorip.py --check; set -e
+          python autorip.py --check --json > check.json || true
+          python -c "import json; d = json.load(open('check.json')); print({i['id']: i['status'] for i in d['items']})"
+
+      - name: Self-test runs (no disc needed)
+        run: |
+          set +e; python autorip.py --selftest --no-notify; code=$?; set -e
+          # 0 = all passed, 1 = something on this runner isn't set up (no MakeMKV, no keychain access). Anything else is a crash.
+          test "$code" -le 1
+
+      - name: Settings screen starts and refuses requests without its token
+        run: |
+          python autorip.py --settings --no-browser --port 8765 > settings.log 2>&1 &
+          for i in $(seq 20); do curl -fs -o /dev/null http://127.0.0.1:8765/ && break; sleep 0.5; done
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/)" = 200
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/api/state)" = 403
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example:8765' http://127.0.0.1:8765/)" = 403
+          kill %1
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.x"
+
+      - name: Install the helper tools
+        run: sudo apt-get update -q && sudo apt-get install -yq mkvtoolnix ffmpeg gddrescue libsecret-tools libnotify-bin udisks2 eject mosquitto mosquitto-clients
+
+      - name: Lint
+        run: |
+          python -m pip install --quiet pyflakes
+          python -m pyflakes autorip.py autorip_settings.py disc_autorip tests
+
+      - name: Unit tests (both the macOS and the Linux code paths)
+        run: python -m unittest discover -v tests
+
+      - name: Setup check, self-test and diagnostics run on Linux
+        run: |
+          cp config.example.ini config.ini
+          python autorip.py --check --json > check.json || true
+          python -c "import json; d = json.load(open('check.json')); s = {i['id']: i['status'] for i in d['items']}; print(s); assert 'hold_disc' not in [k for k, v in s.items() if v == 'missing'] and s['mkvtoolnix'] == 'ok'"
+          set +e; python autorip.py --selftest --no-notify; code=$?; set -e
+          test "$code" -le 1
+          python autorip.py --diagnostics
+
+      - name: The background job's unit files are valid
+        run: |
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/xdg"
+          python autorip.py --install-agent || true     # enabling needs a user session; writing the files doesn't
+          systemd-analyze verify --user "$XDG_CONFIG_HOME/systemd/user/local.disc-autorip.timer" \
+                                        "$XDG_CONFIG_HOME/systemd/user/local.disc-autorip.service" || \
+            grep -q ExecStart= "$XDG_CONFIG_HOME/systemd/user/local.disc-autorip.service"
+
+      - name: Settings screen starts and refuses requests without its token
+        run: |
+          python autorip.py --settings --no-browser --port 8765 > settings.log 2>&1 &
+          for i in $(seq 20); do curl -fs -o /dev/null http://127.0.0.1:8765/ && break; sleep 0.5; done
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/)" = 200
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/api/state)" = 403
+          kill %1

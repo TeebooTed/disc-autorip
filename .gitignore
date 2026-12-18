@@ -1,0 +1,17 @@
+# your own settings and data
+config.ini
+overrides.tsv
+state/
+logs/
+staging/
+nas
+# build output
+tools/hold_disc
+tools/hold_disc.new
+__pycache__/
+*.pyc
+.DS_Store
+*.tmp-*
+build/
+dist/
+/bin/

@@ -1,0 +1,28 @@
+# Disc names. Copy this file to overrides.tsv, or let the settings screen write it.
+# Disc label <TAB> what to do. The label is matched without regard to upper/lower case,
+# against MakeMKV's volume label or its disc name.
+#
+# For ONE exact disc, use  fp:<fingerprint>  as the key. The fingerprint is the disc's line in
+# state/processed.json: label|name|titles|longest seconds|total bytes. The settings screen writes these
+# when you pick a disc from "Recent discs". Generic labels such as DVD_VIDEO, BDROM or DISC1 only ever
+# match by fingerprint, because lots of unrelated discs share them.
+#
+# Movies:  Title (Year)              -> rip the main movie as Title (Year)/Title (Year).mkv
+# Any:     SKIP                      -> never rip this disc
+# TV:      TV: Show | S01            -> rip each episode as <TV folder>/Show/Season 01/Show - S01Exx.mkv,
+#                                       continuing the episode numbers from the previous disc
+#          TV: Show | S01 | E05      -> same, but this disc starts at episode 5
+#          TV: Show                  -> season unknown: episodes still go to the review folder
+#
+# Optional extras for TV, after the show, in any order:
+#          | folder: Name            -> the show's folder name, when it differs from the name used in file names
+#          | episodes: 7             -> how many episodes the disc holds, when autorip counts them wrong
+#                                       (for example several episodes stored as one long title)
+#
+# Examples (remove the leading "# " to use one):
+# THE_MATRIX	The Matrix (1999)
+# FRIENDS_S1_D1	TV: Friends | S01
+# FRIENDS_S1_D2	TV: Friends | S01 | E05
+# fp:DVD_VIDEO|Cowboy Bebop Vol 2|6|1500|7310000000	TV: Cowboy Bebop | S01 | E06
+# INUYASHA_S2_D3	TV: Inuyasha (2000) | S02 | E14 | folder: Inuyasha | episodes: 7
+#   -> TV Shows/Inuyasha/Season 02/Inuyasha (2000) - S02E14.mkv ... S02E20.mkv

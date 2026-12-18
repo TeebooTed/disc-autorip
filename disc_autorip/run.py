@@ -1,0 +1,416 @@
+"""What happens when a disc is inserted: the movie flow and the dispatcher."""
+import datetime, json, os, re, time
+from . import archive, config, detect, homeassistant, drive, history, library, maintenance, notify, progress, recovery, tmdb, tracks, tv, upgrade
+
+def run_trigger_and_clear():
+    try: return run_trigger() or 0
+    finally: progress.progress_clear()
+
+def run_trigger():
+    homeassistant.start_bridge()   # MQTT on: keep the Home Assistant bridge running (also while ripping is off)
+    if os.environ.get("AUTORIP_HA_SPOOL"):        # run by the network helper: keep its scripts current after an upgrade
+        try:
+            from . import setup; setup.write_helpers()
+        except Exception as e:
+            config.log(f"network helper scripts not refreshed: {e}")
+    if not config.cb("general", "enabled") and not config.LIVE_ONCE:
+        config.log("trigger ignored: enabled = false"); return 0
+    lockf = config.try_rip_lock()
+    if lockf is None:
+        return 0  # another rip running
+    try:
+        return _run_locked()
+    finally:
+        lockf.close()   # released on every way out, not only when the process exits
+
+def _run_locked():
+    try:
+        config.load_state()
+    except config.StateCorrupt as e:
+        if e.new_backup: state_corrupt_alert(e)   # once per bad file, not on every 60-second poll
+        return 1
+    recovery.restore_stale_settings()   # undo a speed/ignore-errors override if an earlier run died mid-recovery
+    if not config.DRY:
+        drive.start_hold(os.getpid() if config.LIVE_ONCE else 0)   # keep the disc seated even if the console is screen-locked
+    if not drive.disc_present_quick():
+        drive.tray_emptied()
+        maintenance.maybe_start()          # idle drive: a good moment for checksums and compression
+        return 0
+    scan = drive.mkv_info()
+    drives, _, _ = detect.parse_robot(scan)
+    loaded = [d for d in drives if d["state"] == 2 and d["drive"]]
+    if not loaded:
+        drive.tray_emptied()
+        return 0
+    d = loaded[0]
+    info = drive.mkv_info(f"disc:{d['index']}")
+    drives, disc, titles = detect.parse_robot(info)
+    drive.drive_preflight(d["index"], d.get("device", ""), scan + "\n" + info)
+    tlist = detect.summarize_titles(titles)
+    label_text = f'{d["disc"]} {disc.get(2, "")}'.replace("_", " ")
+    label_tv = detect.label_tv(label_text)
+    fp = detect.disc_fingerprint(d["disc"], disc.get(2, ""), tlist)
+    o = detect.find_override(detect.load_overrides(), fp, d["disc"], disc.get(2, ""))
+    po = detect.parse_override(o) if o else None
+    if po and po["kind"] == "tv": label_tv = True
+    # a film's name saved for the disc makes it a movie, however its titles look (the escape hatch for odd discs)
+    kind, main = detect.classify(tlist, label_tv, force_movie=bool(po and po["kind"] == "movie"))
+    try:
+        prev = config.load_state().get(fp)
+    except config.StateCorrupt as e:
+        state_corrupt_alert(e); return 1
+    resume = None
+    prev_result = (prev or {}).get("result") if prev is not None else None
+    if prev_result == "needs-retry":
+        # Failed without read errors (MakeMKV's key, the drive...). Tried again once it has been taken out and put
+        # back in; a disc that didn't eject is left alone, so it isn't retried every minute.
+        if drive.still_in_tray(fp):
+            maintenance.maybe_start(); return 0
+        resume = dict(prev, skip_tier1=[])
+        config.log(f"disc {d['disc']!r} is back after a failed rip; trying title(s) {prev.get('titles')} again")
+    elif prev_result == "needs-recovery":
+        if recovery.quick_mode():
+            needs_recovery_reminder(fp, disc.get(2, "") or d["disc"]); return 0
+        resume = dict(prev, skip_tier1=prev.get("tier1_failed", prev.get("titles")) or [],
+                      skip_tier2=prev.get("slow_only") or [])
+        config.log(f"disc {d['disc']!r} was set aside in quick mode; full recovery of title(s) {prev.get('titles')} now")
+    elif prev_result == "deferred-recovery" and config.overnight_now():
+        # Only the titles that weren't finished; the deferred ones start at tier 3 (tiers 1-2 already failed).
+        slow = prev.get("slow_only") or []
+        resume = dict(prev, skip_tier1=slow, skip_tier2=slow)
+        config.log(f"overnight window: finishing title(s) {prev.get('titles') or 'all'} of the disc whose slow "
+                   "recovery tiers were deferred")
+    elif prev_result == upgrade.QUESTION:
+        decision = prev.get("decision")
+        if decision == "upgrade":
+            resume = {"result": upgrade.QUESTION, "upgrade": prev}
+            config.log(f"disc {d['disc']!r}: upgrade answered yes; replacing {prev.get('library_file')}")
+        elif decision != "keep":
+            # No answer yet: the disc stays in the drive and the question stays open. Asked again only when the
+            # disc is taken out and put back in.
+            if not drive.still_in_tray(fp):
+                drive.mark_in_tray(fp)
+                notify.notify("Upgrade this film?", prev.get("text") or f"{prev.get('name')}: a better copy is in the drive.",
+                              actions=["upgrade", "keep"], context={"fp": fp})
+            maintenance.maybe_start(); return 0
+    elif prev is not None:
+        maintenance.maybe_start()
+        return 0  # already handled this disc while it sits in the tray
+    drive.mark_in_tray(fp)
+    library.CURRENT_FP = fp
+    # An answered upgrade question; also kept by a disc whose upgrade was set aside for recovery or retry.
+    up = (resume or {}).get("upgrade")
+    progress.progress(disc=d["disc"], disc_name=disc.get(2, ""), kind=kind, stage="Reading the disc", force=True)
+    history.start()
+    def done(result, eject_it=False, extra=None):
+        history.write(fp, d["disc"], disc.get(2, ""), kind, result)
+        entry = {"when": datetime.datetime.now().isoformat(timespec="seconds"), "result": result, **(extra or {})}
+        if library.REVIEW_WRITTEN: entry["review_files"] = list(library.REVIEW_WRITTEN)
+        if result == "needs-recovery": entry["mode"] = "quick"
+        elif result == "needs-retry": pass
+        elif resume and resume.get("result") in ("needs-retry", upgrade.QUESTION):
+            entry.pop("staged", None)   # a retry or upgrade that stopped early is recorded like a new disc
+        elif resume and result not in RESUME_FINISHED:
+            # Back for recovery but stopped before it was filed (library down, no space, waiting for a name, a
+            # failed copy...): keep the set-aside titles, so "Try again" in the settings screen resumes recovery
+            # instead of starting over. A rip that worked but didn't copy keeps its staging file for the next try.
+            entry.update(set_aside=True, titles=resume.get("titles") or [], name=resume.get("name", ""))
+            if resume.get("tier1_failed") is not None: entry["tier1_failed"] = resume["tier1_failed"]
+            if resume.get("slow_only"): entry["slow_only"] = resume["slow_only"]
+            if "staged" not in entry and resume.get("staged"): entry["staged"] = resume["staged"]
+        else:
+            entry.pop("staged", None)   # only kept for a disc that will be resumed
+        try:
+            # Read again under the lock right before saving, so a re-queue or edit made in the settings screen
+            # during a long rip is kept.
+            config.record_result(fp, entry)
+        except config.StateCorrupt as e:
+            state_corrupt_alert(e)
+        if result in ("ripped", "tv-ripped", "tv-review") and not config.DRY and archive.enabled(kind):
+            ok_, msg = archive.backup_disc(d, d["disc"], kind)
+            config.log(f"archive: {msg}")
+            if not ok_: notify.notify("Disc backup not saved", f"{d['disc']}: {msg}. The rips themselves are fine.", chime=False)
+        if result in ("ripped", "tv-ripped") and not config.DRY:
+            n = library.cleanup_old_review_copies(fp)
+            if n: notify.notify("Old review copies removed", f"{d['disc']}: {n} earlier file(s) in the review folder were "
+                         "replaced by this rip and deleted.", chime=False)
+        if eject_it: drive.eject()
+    if up:
+        record = done
+        def done(result, eject_it=False, extra=None):
+            # Until the upgrade is settled, the disc's entry keeps the answered question, so recovery, a retry, the
+            # night run or "Rip again" still replaces the library copy instead of making a second one.
+            if result not in UPGRADE_SETTLED:
+                extra = dict(extra or {}, upgrade={k: v for k, v in up.items() if k != "upgrade"})
+            return record(result, eject_it, extra)
+    config.log(f"disc in drive {d['index']}: label={d['disc']!r} name={disc.get(2,'')!r} titles={len(tlist)} kind={kind}")
+    if prev_result == upgrade.QUESTION and (prev or {}).get("decision") == "keep":
+        config.log(f"upgrade question for {prev.get('name')}: keep the library copy; ejecting")
+        notify.notify("Kept the library copy", f"{prev.get('name')}: the copy in the library stays. Disc ejected.", chime=False)
+        return done("kept-library-copy", eject_it=True, extra={"name": prev.get("name", ""),
+                                                                "library_file": prev.get("library_file", "")})
+
+    if kind == "tv":
+        return tv.handle_tv(d, disc, fp, main, done, label_text, tlist, resume=resume)
+    if kind == "none":
+        mins = int(config.c("general", "min_length_sec", "2700")) // 60
+        notify.notify("Disc not ripped", f"'{d['disc']}': no title longer than {mins} min and no episodes found.")
+        return done("no-feature")
+
+    if o and detect.parse_override(o)["kind"] == "skip":
+        config.log("override SKIP"); return done("skip-override", eject_it=True)
+    po = detect.parse_override(o) if o else None
+    names = [po["name"]] if po else detect.candidate_names(disc, d["disc"])
+    if not names:
+        notify.notify("Disc needs a name", f"Couldn't read a title from '{d['disc']}'. Name it in the settings screen. Not ripped.",
+                      actions=["name"])
+        return done("no-name")
+
+    # Decoy titles: some Blu-rays hide the film among look-alike playlists. Use the title saved with the disc's
+    # name, else the one whose segments play in order; if that can't be told, ask.
+    main, cands, sure_main = detect.pick_main(tlist, main, po.get("title") if po else None)
+    if cands: config.log("look-alike main titles: " + ", ".join(f"{t['id']} (order score {detect.order_score(t)})" for t in cands))
+    if not sure_main:
+        notify.notify("Which title is the movie?",
+                      f"{names[0]}: {len(cands)} titles look like the main feature, so autorip didn't guess. "
+                      "Pick the title number when you name the disc. The disc stays in the drive.", actions=["name"])
+        return done("needs-title", extra={"candidates": [{"id": t["id"], "minutes": round(t["secs"] / 60, 1),
+                                                          "order_score": detect.order_score(t)} for t in cands]})
+
+    nas_ok = library.mount_nas() and library.nas_ready(library.lib_root(), alert=False)
+    lib = library.nas_movies_dir() if nas_ok else ""
+    name = names[0]
+    has_year = bool(re.search(r"\(\d{4}\)$", name))
+    jf_name, year = (None, None) if has_year else detect.jellyfin_lookup_year(name)
+    if not jf_name and not has_year:
+        jf_name, year = tmdb.tmdb_movie(name)          # optional: TMDB knows the proper title and year
+    if jf_name: name = jf_name
+    m = re.search(r"\((\d{4})\)$", name)
+    if m: year, name = int(m.group(1)), name[:m.start()].strip()
+    status, info_ = detect.check_library(name, lib)
+    config.log(f"library check '{name}' ({year}): {status} {info_ or ''}")
+    if up:
+        status = "upgrade"           # answered: replace the library copy
+    elif status in ("present", "ambiguous") and not resume and nas_ok:
+        q = upgrade.question(name, status, info_, lib, disc, main)
+        if q:
+            # The disc is better than the library copy: ask, and keep the disc in the drive until answered.
+            notify.notify("Upgrade this film?", q["text"], actions=["upgrade", "keep"])
+            return done(upgrade.QUESTION, extra=q)
+    if status == "absent" and not up and not po and not jf_name and lib:
+        series = detect.series_entries(name, lib)
+        if series:
+            config.log(f"'{name}' looks like a numbered film of a series the library names by title: {series}")
+            notify.notify("Disc needs a name", f"{name}: the label looks like film {detect.title_key(name)[1]} of a series "
+                          f"you have ({', '.join(series[:4])}), but doesn't say which film. Name it in the settings "
+                          "screen. The disc stays in the drive.", actions=["name"])
+            return done("needs-name", extra={"series": series})
+    if status == "present" and not resume:   # a resumed disc may already have its other edition filed
+        notify.notify("Already in library", f"{name} is already in the Movies library ({info_}). Ejected.")
+        return done("present", eject_it=True)
+    if status in ("ambiguous", "unknown"):
+        hint = ""
+        if status == "ambiguous" and any(detect.episode_unsure(name, t) for t in info_ or []):
+            # A name that still starts with "<series> Episode N" would be unsure again.
+            hint = (" Use the film's own title, without the series name and episode number (for example "
+                    "\"The Empire Strikes Back\" rather than \"Star Wars Episode V The Empire Strikes Back\"), or the "
+                    "library entry's name if it's that film.")
+        notify.notify("Disc needs a decision", f"{name}: {status} ({info_}). Not ripped. Name it in the settings screen."
+                      + hint, actions=["name"])
+        return done(status)
+    if not nas_ok:
+        notify.notify("Disc not ripped", f"{library.lib_word()} not reachable."); return done("nas-down")
+
+    folder = detect.safe_fs(f"{name} ({year})" if year else name)
+    dest_dir = os.path.join(lib, folder)
+    if up:
+        # The new copy goes where the old one is, under its name, so the library entry and artwork keep working.
+        old = up.get("library_file") or ""
+        folder = os.path.splitext(os.path.basename(old))[0] or folder
+        dest_dir = os.path.dirname(old) or dest_dir
+    # Editions: rip each version of the film when asked to (setting, or "editions=both" saved with the disc's name)
+    want_editions = (po.get("editions") if po else None) or (config.c("movies", "editions") or "longest")
+    extra = detect.editions(tlist, main) if want_editions == "both" and not up else []
+    if up:
+        jobs = [(main, upgrade.dest_for(up["library_file"]))]
+    elif extra:
+        names_by_id = detect.edition_names([main] + extra)
+        jobs = [(t, os.path.join(dest_dir, detect.edition_file(folder, names_by_id[t["id"]]) + ".mkv"))
+                for t in sorted([main] + extra, key=lambda x: x["secs"])]
+        config.log("editions: " + ", ".join(f"title {t['id']} = {names_by_id[t['id']]} ({t['secs']//60} min)" for t, _ in jobs))
+    else:
+        jobs = [(main, os.path.join(dest_dir, folder + ".mkv"))]
+
+    staging = config.path("general", "staging_dir"); os.makedirs(staging, exist_ok=True)
+    total = sum(t["bytes"] for t, _ in jobs)
+    need = total + int(config.c("general", "staging_reserve_gb", "15")) * 2**30
+    if library.free_bytes(staging) < need or library.free_bytes(library.lib_root()) < total * 1.05:
+        notify.notify("Disc not ripped", f"{name}: not enough disk space."); return done("no-space")
+    for t, dest in jobs:
+        config.log(f"ripping: title {t['id']} ({t['secs']//60} min, {t['bytes']/2**30:.1f} GiB) -> {dest}")
+    if config.DRY:
+        config.log("(dry-run: rip/copy skipped)"); return done("dry-run")
+
+    t0 = time.time()
+    replaced = None
+    saved, deferred, deferred_ids, need_recovery, retry, last_retry = [], [], [], [], [], None
+    copy_failed = []   # (title id, label, result, staged): a failed copy doesn't stop the disc's other editions
+    # Back for recovery or another try: only the titles listed in the earlier record (the others were saved).
+    redo = set((resume or {}).get("titles") or ())
+    rctx = {"skip_tier1": set((resume or {}).get("skip_tier1") or ()), "skip_tier2": set((resume or {}).get("skip_tier2") or ())}
+    overnight = (resume or {}).get("result") == "deferred-recovery"
+    try:
+        for t, dest in jobs:
+            label = os.path.splitext(os.path.basename(dest))[0]
+            if redo and t["id"] not in redo:
+                config.log(f"title {t['id']} was saved on the earlier run; skipping"); continue
+            progress.progress(title=label, detail="")
+            rr = reuse_staged(resume, staging, t["id"])
+            if rr:
+                config.log(f"title {t['id']}: the rip from the earlier try is still in staging; copying it instead of "
+                           f"ripping again: {rr['file']}")
+            else:
+                rr = recovery.rip_with_recovery(d, t, os.path.join(staging, folder),
+                                                int(config.c("general", "min_length_sec", "2700")),
+                                                disc.get(2, "") or name, rctx)
+            if rr["status"] == "deferred":
+                deferred.append(label); deferred_ids.append(t["id"]); continue
+            if rr["status"] == "needs-recovery":
+                need_recovery.append(t["id"]); continue
+            src = rr["file"]
+            if not src:
+                if rr.get("not_read_error"):   # not a damaged disc: eject, and try again when it's put back in
+                    retry.append(t["id"]); last_retry = rr; continue
+                recovery.recovery_alert(name, rr); return done("rip-failed")
+            if rr["tier"] >= 3 and not rr.get("reused"): recovery.recovery_alert(name, rr)
+            # Remembered on a resumed disc, so that "Try again" after a failed copy copies this file instead of
+            # ripping it again.
+            staged = {"staged": {str(t["id"]): {"file": src, "tier": rr["tier"], "status": rr["status"],
+                                                "recovered": rr["recovered"]}}}
+            if rr["recovered"]:
+                dest = os.path.join(library.nas_review_dir(), "recovered", folder, label + f" (recovered tier {rr['tier']}).mkv")
+                config.log(f"recovered rip goes to review: {dest}")
+            tracks.set_default_tracks(src)
+            if up and not rr["recovered"]:
+                res, kept = upgrade.replace_file(src, up["library_file"], dest)
+                if res == "ok":
+                    replaced = {"old": up["library_file"], "kept_at": kept, "new": dest}
+                elif kept:   # the copy failed and the old file couldn't be put back: say where it is
+                    notify.notify("Library copy moved aside", f"{label}: the new copy failed ({res}) and the old file "
+                                  f"couldn't be moved back. It is safe at {kept}; move it back to {up['library_file']}.")
+                    staged["replaced"] = {"old": up["library_file"], "kept_at": kept, "new": ""}
+            else:
+                res = library.copy_to_nas(src, dest)
+            if res == "nas-stalled":
+                return done("nas-stalled", extra=staged)   # alert already sent; staging kept, no eject
+            if res == "exists" and overnight and not up:
+                # Finishing a deferred disc whose entry predates the title list: this file is the one this disc
+                # saved in the day, not a different film.
+                config.log(f"{dest} was saved by this disc's daytime run; keeping it")
+                library.drop_staging(src); saved.append(dest); continue
+            if res != "ok":
+                notify.notify("Copy failed" if res != "exists" else f"Already on {library.lib_word()}",
+                              f"{label}: {res}. Staging copy kept." + (" The library copy wasn't changed." if up else ""))
+                copy_failed.append((t["id"], label, res, staged)); continue
+            library.drop_staging(src)        # only reached after the size check passed
+            library.after_copy(dest)
+            saved.append(dest)
+    finally:
+        recovery.recovery_cleanup(rctx, name)
+    # Failed copies are tried again with the titles that were set aside or deferred ("exists": a file of that name is
+    # already in the library, which trying again won't change, so it isn't).
+    again = [c for c in copy_failed if c[2] != "exists"]
+    if need_recovery:
+        notify.notify("Disc needs recovery", f"{name} has read errors. Quick mode doesn't retry, so it was ejected and "
+                      "listed under Needs recovery. Switch to Full recovery and put it back in when you're away.")
+        return done("needs-recovery", eject_it=True,
+                    extra={"titles": need_recovery + retry + [c[0] for c in again], "tier1_failed": need_recovery,
+                           "name": name})
+    if retry:
+        recovery.recovery_alert(name, last_retry)
+        return done("needs-retry", eject_it=True, extra={"titles": retry + [c[0] for c in again], "name": name})
+    if deferred:
+        # Like a TV disc: the deferred editions and the failed copies are both finished overnight.
+        return recovery.defer_disc(done, name, deferred, titles=deferred_ids, failed_titles=[c[0] for c in again],
+                                   failed=[c[1] for c in again])
+    if copy_failed:
+        return done("copy-" + copy_failed[0][2], extra=copy_failed[0][3])
+    library.refresh_media_servers()
+    mins = int((time.time() - t0) / 60)
+    if up:
+        return upgrade_done(done, up, replaced, saved, mins)
+    what = folder if len(saved) == 1 else f"{folder} ({len(saved)} editions)"
+    notify.notify("Rip complete", f"{what} saved to the Movies library in {mins} min. Disc ejected.",
+                  actions=["show"], context={"path": saved[0]})
+    return done("ripped", eject_it=True)
+
+def upgrade_done(done, up, replaced, saved, mins):
+    name = up.get("name", "")
+    fmt = (up.get("disc") or {}).get("format") or "better"
+    old_fmt = upgrade.NAMES.get((up.get("library") or {}).get("rank"), "old")
+    info = {"name": name, "library_file": up.get("library_file", "")}
+    if replaced:
+        info["replaced"] = replaced
+        kept = replaced.get("kept_at")
+        config.log(f"upgrade done: {replaced['new']}" + (f"; the old copy is kept at {kept}" if kept else ""))
+        notify.notify("Upgraded", f"{name}: the {fmt} copy replaced the {old_fmt} copy in {mins} min. "
+                      + (f"The old file was moved to {kept} and is kept until you delete it in the settings screen, "
+                         "once the new copy plays. " if kept else "") + "Disc ejected.",
+                      actions=["show"], context={"path": replaced["new"]})
+        return done("upgraded", eject_it=True, extra=info)
+    # Recovered with errors: it went to the review folder and the library copy wasn't touched.
+    notify.notify("Not upgraded", f"{name}: the disc had read errors, so the recovered rip went to the review folder "
+                  f"({saved[0] if saved else ''}) and the {old_fmt} copy in the library was left as it is. Disc ejected.")
+    return done("upgrade-review", eject_it=True, extra=info)
+
+# Outcomes that settle an answered upgrade. Any other result keeps the answer in the disc's entry.
+UPGRADE_SETTLED = {"upgraded", "upgrade-review"}
+
+# Outcomes that settle a disc that came back for recovery. Any other result keeps its set-aside titles.
+RESUME_FINISHED = {"upgraded", "upgrade-review", "ripped", "tv-ripped", "tv-review", "tv-partial", "rip-failed", "copy-exists", "present",
+                   "skip-override", "no-feature", "deferred-recovery"}
+
+def reuse_staged(resume, staging, tid):
+    """A resumed movie title whose rip failed to copy last time: that file, if it is still in staging."""
+    s = (resume or {}).get("staged") or {}
+    s = s.get(str(tid)) or {}
+    f = s.get("file") or ""
+    root = os.path.realpath(staging) + os.sep
+    if not f or not os.path.realpath(f).startswith(root) or not os.path.isfile(f) or os.path.getsize(f) == 0:
+        return None
+    return {"tid": tid, "file": f, "tier": int(s.get("tier") or 1), "status": s.get("status") or "clean",
+            "recovered": bool(s.get("recovered")), "errors": [], "notes": [], "why": "", "reused": True}
+
+def needs_recovery_reminder(fp, name):
+    """A disc set aside in quick mode was put back while still in quick mode: eject it and say what to do.
+    At most once every 10 minutes per disc, in case the eject doesn't work."""
+    marker = os.path.join(config.STATE_DIR, "needs-recovery-reminder.json")
+    try:
+        with open(marker) as f: seen = json.load(f)
+    except Exception:
+        seen = {}
+    if time.time() - seen.get(fp, 0) < 600: return
+    seen[fp] = time.time()
+    try: config.save_json_atomic(marker, seen)
+    except OSError: pass
+    config.log(f"{name}: needs full recovery but quick mode is on; ejecting")
+    notify.notify("Switch to Full recovery first", f"{name} is waiting for full recovery. Switch disc-autorip to "
+                  "Full recovery (I'm away), then put the disc back in.")
+    drive.eject()
+
+def state_corrupt_alert(e):
+    name = os.path.basename(config.path("general", "state_file"))
+    if e.blocked:
+        config.log(f"NOT ripping: {e}. Allow disc-autorip to use that folder (Check permissions in disc-autorip).")
+        if e.new_backup:
+            notify.notify("Disc history blocked", f"Access to {name} was blocked, so discs won't be ripped. Open "
+                          "disc-autorip and choose Check permissions.")
+        return
+    config.log(f"NOT ripping: {e}. Fix the file or move it away; autorip won't overwrite your disc history.")
+    if e.new_backup:
+        notify.notify("Disc history unreadable", f"{name} can't be read, so discs won't be ripped until it's fixed or "
+                      "removed. " + ("A copy was kept next to it. " if e.backup else "") + "Open disc-autorip for details.")
+
+def _makemkv_key_set():
+    try: return "app_Key" in config.read_file(recovery.MM_SETTINGS)
+    except OSError: return False

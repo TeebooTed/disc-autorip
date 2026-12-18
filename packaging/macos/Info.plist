@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>disc-autorip</string>
+  <key>CFBundleDisplayName</key><string>disc-autorip</string>
+  <key>CFBundleIdentifier</key><string>__BUNDLE_ID__</string>
+  <key>CFBundleExecutable</key><string>disc-autorip</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>__VERSION__</string>
+  <key>CFBundleVersion</key><string>__VERSION__</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <!-- A menu-bar app: no Dock icon. -->
+  <key>LSUIElement</key><true/>
+  <!-- Where the app looks for a newer release (empty: never). [updates] check = false in config.ini also stops it. -->
+  <key>DiscAutoripRepo</key><string>__REPO__</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSHumanReadableCopyright</key><string>MIT License</string>
+  <!-- Shown in the macOS permission prompts that the setup checklist triggers. -->
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>disc-autorip copies rips to your network share and sends notifications to Home Assistant on your network.</string>
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>disc-autorip reads the disc in your drive and can save rips to an external drive.</string>
+  <key>NSNetworkVolumesUsageDescription</key>
+  <string>disc-autorip saves rips to your network share.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>disc-autorip asks macOS to connect your network share and to show notifications.</string>
+</dict>
+</plist>

@@ -1,0 +1,51 @@
+# Homebrew formula template for disc-autorip. packaging/release.sh fills in @VERSION@, @URL@ and @SHA256@
+# and writes the result to Formula/disc-autorip.rb in your tap repository (github.com/<you>/homebrew-tap).
+class DiscAutorip < Formula
+  desc "Rip DVDs and Blu-rays automatically when a disc is inserted"
+  homepage "https://github.com/@REPO@"
+  url "@URL@"
+  sha256 "@SHA256@"
+  license "MIT"
+
+  depends_on :macos
+  depends_on "ddrescue"
+  depends_on "ffmpeg"
+  depends_on "mkvtoolnix"
+  depends_on "python@3.15"
+
+  def install
+    libexec.install Dir["*"]
+    # The helper that keeps a disc in the drive while the screen is locked
+    system ENV.cc, "-O2", "-o", libexec/"tools/hold_disc", libexec/"tools/hold_disc.c",
+           "-framework", "DiskArbitration", "-framework", "CoreFoundation"
+    (bin/"disc-autorip").write <<~SH
+      #!/bin/bash
+      # Settings, state and logs live outside the Cellar so they survive upgrades.
+      export DISC_AUTORIP_HOME="${DISC_AUTORIP_HOME:-$HOME/Library/Application Support/disc-autorip}"
+      # The background job runs this stable path, not a versioned Cellar path.
+      export DISC_AUTORIP_LAUNCHER="#{opt_bin}/disc-autorip"
+      exec "#{Formula["python@3.15"].opt_bin}/python3.15" "#{opt_libexec}/autorip.py" "$@"
+    SH
+  end
+
+  def caveats
+    <<~EOS
+      disc-autorip also needs MakeMKV, which Homebrew can't install. Download it from
+        https://www.makemkv.com/download/
+      and drag it to Applications.
+
+      Then open the settings screen to finish setting up:
+        disc-autorip --settings
+
+      Your settings, state and logs are kept in:
+        ~/Library/Application Support/disc-autorip
+    EOS
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/disc-autorip --version")
+    ENV["DISC_AUTORIP_HOME"] = testpath
+    # --check exits 1 in the test sandbox (no MakeMKV, no library), so only its report is checked
+    assert_match "\"items\"", shell_output("#{bin}/disc-autorip --check --json || true")
+  end
+end

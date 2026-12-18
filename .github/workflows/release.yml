@@ -1,0 +1,74 @@
+# Builds the signed, notarized disc-autorip.dmg (Apple silicon and Intel) and attaches it to a GitHub Release.
+# Push a tag like v1.2.0 to run it. Repository secrets it needs:
+#   MACOS_CERT_P12        base64 of your "Developer ID Application" certificate exported as .p12
+#   MACOS_CERT_PASSWORD   the .p12's password
+#   NOTARY_KEY_P8         base64 of an App Store Connect API key (.p8) with the Developer role
+#   NOTARY_KEY_ID, NOTARY_ISSUER_ID
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  test:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }     # disc_autorip needs 3.10 or newer
+      - run: python -m unittest discover tests
+  dmg:
+    needs: test
+    runs-on: macos-14
+    strategy:
+      matrix:
+        arch: [arm64, x86_64]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Import the signing certificate
+        env:
+          CERT: ${{ secrets.MACOS_CERT_P12 }}
+          CERT_PW: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          KC="$RUNNER_TEMP/signing.keychain-db"; KC_PW="$(uuidgen)"
+          echo "$CERT" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KC_PW" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KC_PW" "$KC"
+          # -T: only codesign may use the private key (not every app, as -A would allow)
+          security import "$RUNNER_TEMP/cert.p12" -P "$CERT_PW" -T /usr/bin/codesign -f pkcs12 -k "$KC"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KC_PW" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+          ID="$(security find-identity -v -p codesigning "$KC" | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -1)"
+          test -n "$ID"; echo "SIGN_IDENTITY=$ID" >> "$GITHUB_ENV"
+      - name: lzip, in case this macOS tar can't read the ddrescue source (.tar.lz)
+        run: command -v lzip || brew install lzip
+      - name: Build, sign and notarize
+        env:
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          export NOTARY_KEY="$RUNNER_TEMP/notary.p8"
+          echo "$NOTARY_KEY_P8" | base64 --decode > "$NOTARY_KEY"
+          packaging/macos/build.sh "${GITHUB_REF_NAME#v}" "${{ matrix.arch }}"
+          rm -f "$NOTARY_KEY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dmg-${{ matrix.arch }}
+          path: dist/*
+  publish:
+    needs: dmg
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { path: dist, merge-multiple: true }
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "disc-autorip $GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
