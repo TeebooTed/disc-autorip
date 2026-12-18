@@ -122,6 +122,9 @@ SCHEMA = [
     F("plex", "url", "text", "", pattern=r"^(https?://[^\s]+)?$"),
     F("emby", "enabled", "bool", "false"),
     F("emby", "url", "text", "", pattern=r"^(https?://[^\s]+)?$"),
+    F("kodi", "enabled", "bool", "false"),
+    F("kodi", "url", "text", "", pattern=r"^(https?://[^\s]+)?$"),
+    F("kodi", "user", "text", "kodi", pattern=r"^[^\s:]*$"),
     F("maintenance", "start", "text", "01:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$"),
     F("maintenance", "end", "text", "06:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$"),
     F("integrity", "enabled", "bool", "true"),
@@ -558,8 +561,10 @@ def keychain_save(kind, value, existing=""):
         svc = cfg["tmdb.token_keychain_service"] or "tmdb-token"
         cmd = f"add-generic-password -U -a disc-autorip -s {_sec_quote(svc)} -l {_sec_quote('disc-autorip TMDB key')} -w {_sec_quote(value)}"
         check = ["security", "find-generic-password", "-a", "disc-autorip", "-s", svc, "-w"]
-    elif kind in ("plex_token", "emby_key"):
-        sec, key, dflt = ("plex", "token_keychain_service", "plex-token") if kind == "plex_token" else ("emby", "api_key_keychain_service", "emby-api-key")
+    elif kind in ("plex_token", "emby_key", "kodi_password"):
+        sec, key, dflt = {"plex_token": ("plex", "token_keychain_service", "plex-token"),
+                          "emby_key": ("emby", "api_key_keychain_service", "emby-api-key"),
+                          "kodi_password": ("kodi", "password_keychain_service", "kodi-password")}[kind]
         svc = configparser_get(sec, key) or dflt
         cmd = f"add-generic-password -U -a disc-autorip -s {_sec_quote(svc)} -w {_sec_quote(value)}"
         check = ["security", "find-generic-password", "-a", "disc-autorip", "-s", svc, "-w"]
@@ -632,6 +637,7 @@ def keyring_save_linux(kind, value, cfg):
                  "tmdb_token": ("tmdb", "token_keychain_service", "tmdb-token"),
                  "plex_token": ("plex", "token_keychain_service", "plex-token"),
                  "emby_key": ("emby", "api_key_keychain_service", "emby-api-key"),
+                 "kodi_password": ("kodi", "password_keychain_service", "kodi-password"),
                  "jellyfin_key": ("jellyfin", "api_key_keychain_service", "jellyfin-api-key"),
                  "mqtt_password": ("mqtt", "password_keychain_service", "mqtt-password")}.get(kind)
         if not where: return False, "Unknown secret."
@@ -909,6 +915,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 d = os.path.join(HOME, "tools", "bin"); os.makedirs(d, exist_ok=True)
                 subprocess.run(["open", d], capture_output=True, timeout=15)
                 return self._send(200, {"ok": True, "message": f"Put the ffmpeg program in {d}, then choose Check."})
+            if name == "media_test":
+                from disc_autorip import mediaservers
+                res = mediaservers.test()
+                if not res: return self._send(200, {"ok": False, "message": "No media server is switched on."})
+                return self._send(200, {"ok": all(ok for _n, ok, _m in res),
+                                        "message": "; ".join(f"{n}: {m}" for n, ok, m in res)})
             if name == "mqtt_test":
                 rc, out = run_autorip("--mqtt-test", timeout=60)
                 return self._send(200, {"ok": rc == 0, "message": out.strip().splitlines()[-1] if out.strip() else ""})
@@ -1001,6 +1013,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if "401" in msg: msg = "TMDB didn't accept the key. Check it and save it again."
                 elif "no TMDB key" in msg: msg = "Save a TMDB key first."
                 return self._send(422, {"error": f"TMDB lookup failed: {msg[:160]}"})
+        if path == "/api/disc-report":
+            from disc_autorip import discreport
+            r = discreport.report(str(body.get("fp") or "")) if body.get("fp") else None
+            if not r: return self._send(404, {"error": "No report for this disc: it was read before reports were "
+                                                       "added, or too long ago. Rip it again, then save the report."})
+            return self._send(200, {"name": discreport.filename(r), "report": r})
         if path == "/api/upgrade":
             ok, msg = answer_upgrade(str(body.get("fp") or ""), str(body.get("choice") or ""))
             q, k = upgrade_lists()

@@ -8,7 +8,7 @@ if ROOT not in sys.path: sys.path.insert(0, ROOT)
 os.environ.setdefault("DISC_AUTORIP_PLATFORM", "darwin")
 
 MODULES = ("host", "config", "detect", "library", "notify", "drive", "progress", "recovery", "tmdb", "tracks", "tv",
-           "run", "setup", "selftest", "diagnostics", "app", "coverage", "history", "mediaservers", "maintenance", "archive", "updates", "upgrade", "mqtt", "homeassistant", "serve", "addon", "cli")
+           "run", "setup", "selftest", "diagnostics", "app", "coverage", "history", "mediaservers", "maintenance", "archive", "updates", "upgrade", "mqtt", "mkvkey", "discreport", "homeassistant", "serve", "addon", "cli")
 
 def load(config_text, data_dir=None, platform="darwin", container=False, addon=False):
     """Returns (package, data_dir). Every module is re-imported, so settings are read from this config.ini.

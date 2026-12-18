@@ -72,7 +72,7 @@ it isn't sure about into `_autorip-review/`. Everything else is set in the setti
 
 | Variable | What it does |
 | --- | --- |
-| `MAKEMKV_KEY` | Your MakeMKV key. Put into MakeMKV's settings at every start, so a new beta key only needs a restart. |
+| `MAKEMKV_KEY` | Your MakeMKV key. Put into MakeMKV's settings at every start, so a new beta key only needs the container recreated (`docker compose up -d` after editing `.env`). You're told a week before a beta key expires. |
 | `PUID`, `PGID` | Run as this user and group, so ripped files belong to you, not root. The drive's group is added for you. Leave them out to run as root (for example as a Home Assistant add-on). |
 | `TZ` | Your time zone, like `America/Chicago`. Quiet hours and overnight recovery use it. |
 | `DISC_AUTORIP_UI_PASSWORD` | The settings screen's password. Without it, one is made up on first start. |
@@ -166,7 +166,10 @@ binary packages, which means accepting [MakeMKV's licence](https://www.makemkv.c
 
 - **The checklist says no drive.** The container doesn't have `/dev/sr0`: check `--device`, and that the drive
   shows in `lsscsi -g` on the host. A USB drive plugged in after the container started needs a restart of the
-  container.
+  container, unless you start it with `--device-cgroup-rule 'b 11:* rwm' --device-cgroup-rule 'c 21:* rwm'`
+  (compose: `device_cgroup_rules:`) and without `PUID`: then it creates the new drive's `/dev/srN` and `/dev/sgN`
+  itself within a minute. Those rules let the container open any optical drive and any SCSI generic device on the
+  host, which includes disks; leave them out if that's more than you want to give it.
 - **MakeMKV finds no drive, or "can't open device".** Add the drive's `/dev/sgN` too (step 1).
 - **Permission denied on the library.** The folder must be writable by `PUID`/`PGID`: `ls -ln /path/to/library`
   on the host shows its owner's numbers.

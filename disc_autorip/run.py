@@ -1,6 +1,6 @@
 """What happens when a disc is inserted: the movie flow and the dispatcher."""
 import datetime, json, os, re, time
-from . import archive, config, detect, homeassistant, drive, history, library, maintenance, notify, progress, recovery, tmdb, tracks, tv, upgrade
+from . import archive, config, detect, discreport, homeassistant, drive, history, library, maintenance, mkvkey, notify, progress, recovery, tmdb, tracks, tv, updates, upgrade
 
 def run_trigger_and_clear():
     try: return run_trigger() or 0
@@ -34,6 +34,11 @@ def _run_locked():
         drive.start_hold(os.getpid() if config.LIVE_ONCE else 0)   # keep the disc seated even if the console is screen-locked
     if not drive.disc_present_quick():
         drive.tray_emptied()
+        try: mkvkey.check()                # once a day: has MakeMKV's key expired, or will it this week?
+        except Exception as e: config.log(f"MakeMKV key check failed: {e!r}")
+        if homeassistant.enabled() and not homeassistant._addon():
+            try: updates.latest()          # once a day (cached): for Home Assistant's update list
+            except Exception as e: config.log(f"update check failed: {e!r}")
         maintenance.maybe_start()          # idle drive: a good moment for checksums and compression
         return 0
     scan = drive.mkv_info()
@@ -55,6 +60,8 @@ def _run_locked():
     if po and po["kind"] == "tv": label_tv = True
     # a film's name saved for the disc makes it a movie, however its titles look (the escape hatch for odd discs)
     kind, main = detect.classify(tlist, label_tv, force_movie=bool(po and po["kind"] == "movie"))
+    discreport.save(fp, d["disc"], disc.get(2, ""), disc.get(1, ""), tlist, label_tv,
+                    bool(po and po["kind"] == "movie"), kind, main)
     try:
         prev = config.load_state().get(fp)
     except config.StateCorrupt as e:

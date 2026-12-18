@@ -19,7 +19,7 @@ never waits on the network: it only writes files the bridge reads.
     notify.notify) become events that automations can trigger on.
 """
 import configparser, fcntl, hashlib, json, os, re, socket, subprocess, sys, time
-from . import config, host, mqtt
+from . import config, host, mkvkey, mqtt
 
 LOCK = os.path.join(config.STATE_DIR, "mqtt.lock")
 OUTBOX = os.path.join(config.STATE_DIR, "ha_outbox")
@@ -86,7 +86,7 @@ def read_status():
     except Exception: return {}
 
 # ---------------- for the ripper: hand notifications over, start the bridge ----------------
-def queue_notification(title, message, actions=None, fp="", quiet=False):
+def queue_notification(title, message, actions=None, fp="", quiet=False, kind=None):
     """Called by notify.notify(): leave the notification for the bridge (it becomes an HA event). Never raises."""
     try:
         s = settings()
@@ -94,7 +94,7 @@ def queue_notification(title, message, actions=None, fp="", quiet=False):
         os.makedirs(OUTBOX, exist_ok=True)
         config.save_json_atomic(os.path.join(OUTBOX, f"{time.time():.6f}-{os.getpid()}.json"),
                                 {"title": title, "message": message, "actions": list(actions or []), "fp": fp or "",
-                                 "quiet": bool(quiet), "time": time.time()})
+                                 "quiet": bool(quiet), "time": time.time(), "kind": kind or ""})
     except Exception as e:
         config.log(f"Home Assistant: notification not queued: {e}")
 
@@ -166,6 +166,18 @@ class Topics:
     def event(self, what): return f"{self.base}/event/{what}"
     def config(self, component, obj): return f"{self.disc}/{component}/{self.node}/{obj}/config"
 
+def _addon():
+    from . import addon
+    return addon.ADDON           # Home Assistant lists the add-on's updates itself
+
+def update_payload():
+    from . import updates
+    u = updates.cached() or {}
+    cur = config.__version__
+    return {"installed_version": cur, "latest_version": u.get("latest") or cur,
+            "release_url": u.get("url") or "https://github.com/TeebooTed/disc-autorip/releases",
+            "release_summary": updates.how_to_update(), "title": "Disc Autorip"}
+
 def entities(t):
     """(component, object id, config) for every entity. Names are shown after the device name ("Disc Autorip")."""
     st = t.state
@@ -191,6 +203,12 @@ def entities(t):
         ("sensor", "needs_attention", {"name": "Needs attention", "state_topic": st, "value_template": v("attention"),
                                        "json_attributes_topic": t.attr("attention"), "unit_of_measurement": "discs",
                                        "icon": "mdi:alert-circle-outline"}),
+        ("sensor", "makemkv_key", {"name": "MakeMKV key", "state_topic": st, "value_template": v("key"),
+                                   "json_attributes_topic": t.attr("key"), "device_class": "enum",
+                                   "options": mkvkey.STATUSES, "entity_category": "diagnostic", "icon": "mdi:key-variant"}),
+        *([] if _addon() else [
+        ("update", "update", {"name": None, "state_topic": t.attr("update"), "title": "Disc Autorip",
+                              "icon": "mdi:disc-player"})]),
         ("binary_sensor", "ripping", {"name": "Ripping", "state_topic": st, "value_template": v("ripping"),
                                       "payload_on": "ON", "payload_off": "OFF", "device_class": "running"}),
         ("binary_sensor", "disc_in_drive", {"name": "Disc in drive", "state_topic": st, "value_template": v("drive"),
@@ -255,6 +273,7 @@ def snapshot(drive=None):
     needs = S.needs_recovery_discs()
     attention = [d for d in S.recent_discs(limit=50) if d.get("result") in ATTENTION]
     last = last_history()
+    key = mkvkey.read()
     pct = pr.get("pct")
     state = {
         "status": "ripping" if busy else "off" if not on else "practice" if practice else "idle",
@@ -270,12 +289,15 @@ def snapshot(drive=None):
         "last_result": last.get("result") or "none",
         "question": (open_q[0]["text"] or open_q[0]["name"])[:250] if open_q else "none",
         "needs_recovery": len(needs), "attention": len(attention),
+        "key": key.get("status") or "unknown",
     }
     attrs = {
         "last": {k: last.get(k) for k in ("when", "label", "name", "kind", "result", "files", "minutes")} if last else {},
         "questions": {"questions": [{"id": qid(q["fp"]), "name": q["name"], "text": q["text"], "library_file": q["library_file"],
                                      "when": q["when"]} for q in open_q]},
         "needs_recovery": {"discs": [{"id": qid(d["fp"]), "name": d["name"], "label": d["label"], "when": d["when"]} for d in needs]},
+        "key": {"expires": key.get("expires") or "", "checked": key.get("checked") or 0},
+        **({} if _addon() else {"update": update_payload()}),
         "attention": {"discs": [{"id": qid(d["fp"]), "label": d["label"], "name": d["name"], "result": d["result"],
                                  "when": d["when"]} for d in attention]},
     }
@@ -392,8 +414,9 @@ class Bridge:
             self.last_attrs = attrs
         if force: self.last_full = now
 
-    def notification_event(self, title, message, actions, fp, quiet):
-        kind = "question" if "upgrade" in actions else "attention" if set(actions) & {"name", "rip_again"} else "info"
+    def notification_event(self, title, message, actions, fp, quiet, kind=None):
+        if kind not in NOTIFY_TYPES:
+            kind = "question" if "upgrade" in actions else "attention" if set(actions) & {"name", "rip_again"} else "info"
         ph = [{"action": f"DAR_{PHONE_ACTIONS[a][0]}_{qid(fp)}", "title": PHONE_ACTIONS[a][1]}
               for a in actions if a in PHONE_ACTIONS and fp]
         self.c.publish(self.t.event("notification"), json.dumps(
@@ -409,7 +432,7 @@ class Bridge:
             except Exception: m = None
             if m and time.time() - m.get("time", 0) < 86400:     # a day-old notification isn't news any more
                 self.notification_event(m.get("title", ""), m.get("message", ""), m.get("actions") or [], m.get("fp", ""),
-                                        m.get("quiet", False))
+                                        m.get("quiet", False), m.get("kind"))
             try: os.remove(p)
             except OSError: pass
 

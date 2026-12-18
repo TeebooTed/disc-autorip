@@ -5,6 +5,8 @@ from . import config, host, progress
 # ---------------- drive ----------------
 def mkv_info(target="disc:9999", timeout=600):
     r = subprocess.run([config.MKV, "-r", "--cache=1", "info", target], capture_output=True, text=True, timeout=timeout)
+    from . import mkvkey
+    mkvkey.note(r.stdout)                  # an expired key shows up here first
     return r.stdout
 
 def disc_present_quick():

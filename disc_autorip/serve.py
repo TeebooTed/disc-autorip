@@ -134,6 +134,8 @@ def run(max_runs=None, ui=True):
             if ui and ui_proc.poll() is not None:
                 config.log(f"settings screen stopped (exit {ui_proc.returncode}); starting it again")
                 time.sleep(2); ui_proc = _start_ui()
+            try: host.make_drive_nodes()                # a drive plugged in since the last look
+            except Exception as e: config.log(f"checking for new drives: {e!r}")
             # Its own process group, like a launchd or systemd job: a stop reaches MakeMKV and FFmpeg too.
             child[0] = subprocess.Popen(launcher() + ["--trigger"], start_new_session=True)
             pid = child[0].pid

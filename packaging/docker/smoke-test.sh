@@ -30,7 +30,10 @@ docker exec "$NAME" grep -q "library_folder = /library" /data/config.ini || fail
 docker exec "$NAME" grep -q "app_Key = \"$KEY\"" /data/home/.MakeMKV/settings.conf || fail "MakeMKV key not set"
 docker exec "$NAME" sh -c 'ps -o user= -p "$(cat /data/state/serve.pid)"' | grep -qv root || fail "running as root"
 docker exec "$NAME" grep -q 'app_UpdateEnable = "0"' /data/home/.MakeMKV/settings.conf || fail "MakeMKV update check left on"
-docker exec "$NAME" autorip --check --json | grep -q '"makemkv_key"' && fail "the setup check doesn't see the MakeMKV key"
+docker exec "$NAME" autorip --check --json | grep -q "No key in MakeMKV" && fail "the setup check doesn't see the MakeMKV key"
+# The smoke-test key is made up: MakeMKV itself must call it invalid, and the setup check must say so.
+for i in $(seq 30); do docker exec "$NAME" autorip --check --json | grep -q "MakeMKV says the key is invalid" && break; sleep 1; done
+docker exec "$NAME" autorip --check --json | grep -q "MakeMKV says the key is invalid" || fail "a key MakeMKV refuses isn't reported"
 docker exec "$NAME" sh -c 'HOME=/tmp makemkvcon -r --cache=1 info disc:9999' | grep -m1 '^MSG:1005' || fail "makemkvcon didn't start"
 for i in $(seq 40); do [ "$(docker inspect -f '{{.State.Health.Status}}' "$NAME")" = healthy ] && break; sleep 2; done
 [ "$(docker inspect -f '{{.State.Health.Status}}' "$NAME")" = healthy ] || fail "not healthy"

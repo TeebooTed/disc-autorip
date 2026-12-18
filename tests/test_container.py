@@ -230,6 +230,49 @@ class SetupInContainer(Base):
         with mock.patch.object(A.host.os.path, "ismount", return_value=False):
             self.assertFalse(A.host.on_a_mount(lib))                 # only the container's own layer
 
+    def fake_sys(self):
+        """/sys/block with a drive (sr0, its sg1) and a USB disk (sdb, sg0) that must be left alone."""
+        sysb = os.path.join(self.T, "sys", "block")
+        write(os.path.join(sysb, "sr0", "dev"), "11:0\n")
+        write(os.path.join(sysb, "sr0", "device", "scsi_generic", "sg1", "dev"), "21:1\n")
+        write(os.path.join(sysb, "sdb", "dev"), "8:16\n")
+        write(os.path.join(sysb, "sdb", "device", "scsi_generic", "sg0", "dev"), "21:0\n")
+        dev = os.path.join(self.T, "dev"); os.makedirs(dev)
+        return sysb, dev
+
+    def test_drive_plugged_in_after_the_start(self):
+        host = self.A.host
+        sysb, dev = self.fake_sys()
+        made = []
+        with mock.patch.object(host, "SYS_BLOCK", sysb), mock.patch.object(host, "DEV_DIR", dev), \
+             mock.patch.object(host.os, "geteuid", return_value=0), \
+             mock.patch.object(host, "_make_node", lambda p, k, n, log: made.append((p, k, n)) or True), \
+             mock.patch.object(host.config, "log") as log:
+            self.assertEqual(host.make_drive_nodes(), ["sr0", "sg1"])
+        self.assertEqual(made, [(os.path.join(dev, "sr0"), stat.S_IFBLK, (11, 0)),
+                                (os.path.join(dev, "sg1"), stat.S_IFCHR, (21, 1))])     # not the USB disk's sg0
+        self.assertIn("/dev/sr0, /dev/sg1", log.call_args[0][0])
+        with mock.patch.object(host.os, "geteuid", return_value=1000):
+            self.assertEqual(host.make_drive_nodes(), [])                   # PUID set: not root, nothing to do
+
+    @unittest.skipUnless(hasattr(os, "geteuid") and os.geteuid() == 0 and sys.platform.startswith("linux"),
+                         "creating device files needs root on Linux")
+    def test_device_files_are_made_once_and_remade_when_the_numbers_change(self):
+        host = self.A.host
+        sysb, dev = self.fake_sys()
+        log = mock.Mock()
+        p = os.path.join(dev, "sr0")
+        try:
+            self.assertTrue(host._make_node(p, stat.S_IFBLK, (11, 0), log))
+        except AssertionError:
+            if log.called and "Operation not permitted" in log.call_args[0][0]: self.skipTest("no CAP_MKNOD here")
+            raise
+        st = os.stat(p)
+        self.assertTrue(stat.S_ISBLK(st.st_mode)); self.assertEqual((os.major(st.st_rdev), os.minor(st.st_rdev)), (11, 0))
+        self.assertFalse(host._make_node(p, stat.S_IFBLK, (11, 0), log))      # already right
+        self.assertTrue(host._make_node(p, stat.S_IFBLK, (11, 1), log))       # another drive took the name
+        self.assertEqual(os.minor(os.stat(p).st_rdev), 1)
+
     def test_stop_grace(self):
         serve = self.A.serve
         for env, want in ((None, 5), ("40", 40), ("0", 1), ("9999", 280), ("soon", 5)):

@@ -370,6 +370,10 @@ details[open] > summary { margin-bottom: 12px; }
     </div>
     <form id="name-form" class="field" style="gap:12px" novalidate>
       <label class="field"><span>Disc label</span><input type="text" class="mono" id="o-label" autocomplete="off" required><span class="help">As MakeMKV reports it. Picking a disc above fills this in.</span></label>
+      <p id="report-wrap" class="muted" hidden style="margin:0">Picked the wrong titles?
+        <button type="button" class="quiet" id="disc-report">Save disc report</button>
+        and attach it to a <a href="https://github.com/TeebooTed/disc-autorip/issues/new/choose" target="_blank" rel="noopener">bug report</a>.
+        It holds only the disc's title lengths and layout, and what was picked.</p>
       <label class="switch" id="exact-wrap" hidden title="Many discs share labels like DVD_VIDEO or DISC1. Leave this on so the name is used for this disc and no other."><input type="checkbox" id="o-exact" checked><span>Only this disc, not every disc with this label</span></label>
       <div class="seg" role="radiogroup" aria-label="This disc is">
         <label><input type="radio" name="kind" value="tv" checked><span>TV show</span></label>
@@ -453,7 +457,7 @@ details[open] > summary { margin-bottom: 12px; }
         <label class="field"><span>Review folder</span><input type="text" data-id="nas.review_subdir"><span class="help">Inside Movies</span></label>
       </div>
       <details>
-        <summary>Tell Plex or Emby about new rips</summary>
+        <summary>Tell Plex, Emby or Kodi about new rips</summary>
         <div style="display:grid;gap:10px">
           <label class="switch"><input type="checkbox" role="switch" data-id="plex.enabled"><span>Plex</span></label>
           <div class="row"><label class="field"><span>Plex address</span><input type="text" class="mono" data-id="plex.url" placeholder="http://plex.local:32400"></label>
@@ -461,6 +465,12 @@ details[open] > summary { margin-bottom: 12px; }
           <label class="switch"><input type="checkbox" role="switch" data-id="emby.enabled"><span>Emby</span></label>
           <div class="row"><label class="field"><span>Emby address</span><input type="text" class="mono" data-id="emby.url" placeholder="http://emby.local:8096"></label>
             <div class="field"><span>Emby API key</span><div style="display:flex;gap:8px"><input type="password" id="emby-key" placeholder="In your keychain"><button type="button" id="emby-key-save">Save</button></div></div></div>
+          <label class="switch"><input type="checkbox" role="switch" data-id="kodi.enabled"><span>Kodi</span></label>
+          <div class="row"><label class="field"><span>Kodi address</span><input type="text" class="mono" data-id="kodi.url" placeholder="http://kodi.local:8080"></label>
+            <label class="field"><span>Kodi user</span><input type="text" data-id="kodi.user" placeholder="kodi"></label></div>
+          <div class="field"><span>Kodi password</span><div style="display:flex;gap:8px"><input type="password" id="kodi-password" placeholder="In your keychain"><button type="button" id="kodi-password-save">Save</button></div>
+            <span class="help">In Kodi: Settings, Services, Control, Allow remote control via HTTP. One of Kodi's video sources must be the library folder.</span></div>
+          <div><button type="button" id="media-test">Test: ask them to rescan now</button> <span class="muted">Save first. Jellyfin's refresh is tested too, if it's on.</span></div>
         </div>
       </details>
       <details>
@@ -980,8 +990,20 @@ function cleanupUI() {
   }
 }
 $("#o-requeue").addEventListener("change", cleanupUI);
+$("#disc-report").addEventListener("click", async () => {
+  if (!selectedDisc) return;
+  try {
+    const r = await api("/api/disc-report", { fp: selectedDisc.fp });
+    if (r.error) throw new Error(r.error);
+    const url = URL.createObjectURL(new Blob([JSON.stringify(r.report, null, 2)], { type: "application/json" }));
+    const a = document.createElement("a"); a.href = url; a.download = r.name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    toast(`Saved ${r.name} to your Downloads. In the issue, say which titles it should have ripped.`);
+  } catch (e) { toast(e.message, "bad"); }
+});
 function pickDisc(d) {
   selectedDisc = d; $("#o-label").value = d.label; $("#requeue-wrap").hidden = false; $("#exact-wrap").hidden = false;
+  $("#report-wrap").hidden = false;
   setTimeout(() => { cleanupUI(); setUI(); titleChoices(); if ((d.candidates || []).length) setKind("movie"); });
   const lc = x => (x || "").toLowerCase();
   const ov = S.overrides.find(o => o.exact && lc(o.fp) === lc(d.fp))
@@ -1045,6 +1067,13 @@ $("#tmdb-find").addEventListener("click", async () => {
 $("#tmdb-key-save").addEventListener("click", () => saveSecret("tmdb_token", $("#tmdb-key")));
 $("#plex-token-save").addEventListener("click", () => saveSecret("plex_token", $("#plex-token")));
 $("#emby-key-save").addEventListener("click", () => saveSecret("emby_key", $("#emby-key")));
+$("#kodi-password-save").addEventListener("click", () => saveSecret("kodi_password", $("#kodi-password")));
+$("#media-test").addEventListener("click", async () => {
+  const b = $("#media-test"); b.disabled = true;
+  try { const r = await api("/api/action", { name: "media_test" }); toast(r.message || r.error, r.ok ? "" : "bad"); }
+  catch (e) { toast(e.message, "bad"); }
+  b.disabled = false;
+});
 async function seasonPreview() {
   const season = $("#o-season").value;
   if (!tmdbOn() || !tmdbId || season === "") { seasonEps = null; return; }
@@ -1060,7 +1089,7 @@ function kindUI() {
   $("#k-tv").hidden = k !== "tv"; $("#k-movie").hidden = k !== "movie";
 }
 $$('input[name=kind]').forEach(r => r.addEventListener("change", () => { kindUI(); setUI(); }));
-function unpick() { selectedDisc = null; $("#requeue-wrap").hidden = true; $("#exact-wrap").hidden = true; cleanupUI(); setUI(); renderDiscs(); }
+function unpick() { selectedDisc = null; $("#requeue-wrap").hidden = true; $("#exact-wrap").hidden = true; $("#report-wrap").hidden = true; cleanupUI(); setUI(); renderDiscs(); }
 $("#o-label").addEventListener("input", () => { if (selectedDisc && $("#o-label").value !== selectedDisc.label) unpick(); });
 function norm(s) { return s.toLowerCase().replace(/\(\d{4}\)/g, "").trim().replace(/^(the|a|an)\s+/, "").replace(/&/g, "and").replace(/[^a-z0-9]+/g, ""); }
 function nextEp() {

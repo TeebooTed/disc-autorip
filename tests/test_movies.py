@@ -103,7 +103,8 @@ class Movies(unittest.TestCase):
             A.config.CFG.set(sec, k, v)
         with mock.patch.object(A.config, "keychain", return_value="TOK"), mock.patch.object(A.mediaservers.urllib.request, "urlopen", fake):
             A.mediaservers.refresh_others()
-        self.assertEqual(seen[0][:2], ("GET", "http://plex.local:32400/library/sections/all/refresh?X-Plex-Token=TOK"))
+        self.assertEqual(seen[0][:2], ("GET", "http://plex.local:32400/library/sections/all/refresh"))
+        self.assertEqual(seen[0][2].get("X-plex-token"), "TOK")              # a header, never in the URL
         self.assertEqual((seen[1][0], seen[1][1], seen[1][2].get("X-emby-token")), ("POST", "http://emby.local:8096/emby/Library/Refresh", "TOK"))
 
 if __name__ == "__main__":

@@ -57,6 +57,10 @@ devices:
   - /dev/sg13
   - /dev/sg14
   - /dev/sg15
+# A drive plugged in after the start: the Supervisor lets the add-on use it (it's in devices: above), and the add-on
+# creates its /dev file from /sys, which needs CAP_MKNOD (Docker's default, dropped on newer installs unless asked).
+privileged:
+  - MKNOD
 environment:
   DISC_AUTORIP_ADDON: "1"
   DISC_AUTORIP_TRUSTED_PROXY: 172.30.32.2     # Home Assistant's ingress proxy

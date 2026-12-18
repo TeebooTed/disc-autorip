@@ -36,7 +36,8 @@ If a disc is scratched or damaged, it doesn't just give up. It works through up 
 - **Episode titles** (optional): with a free TMDB key, episodes are named `Show - S01E05 - Episode Title.mkv`, and you're warned when a disc's numbering doesn't fit the season. The same key finds the year for a movie disc.
 - **Box sets**: name disc 1 of a set and the rest number themselves.
 - **Overnight upkeep** (optional): checks your library for silent file damage, compresses large rips to HEVC, and can keep a full backup of each disc.
-- **Your media server**: Jellyfin, Plex and Emby are told to scan as soon as a rip lands.
+- **Your media server**: Jellyfin, Plex, Emby and Kodi are told to scan as soon as a rip lands.
+- **MakeMKV's key**: you're told when the free beta key has expired, and on Linux, in Docker and in the Home Assistant add-on, a week before it does.
 - **History**: every disc, what happened to it and where its files went, plus a check for missing episodes in each season.
 - **Quiet hours**: no sounds overnight, and the slow recovery steps can wait until then too.
 - Runs on **macOS** and **Linux**.
@@ -45,7 +46,7 @@ If a disc is scratched or damaged, it doesn't just give up. It works through up 
 
 On a Mac, with the app (the easy way):
 
-- macOS 13 or newer on Apple silicon or Intel, with an optical drive. External USB Blu-ray drives work.
+- macOS 13 or newer on Apple silicon or Intel, with an optical drive. External USB Blu-ray drives work; see [Drives](docs/drives.md) for 4K discs and drives others have reported.
 - [MakeMKV](https://www.makemkv.com/download/). It has its own license, so it isn't bundled, and Homebrew's MakeMKV package is disabled, so download it from the MakeMKV site and drag it to Applications. Register it in the app; a free beta key is posted on the MakeMKV forum.
 - Optional: the [MKVToolNix app](https://mkvtoolnix.download/downloads.html#macosx), to split TV titles that hold several episodes. Drag it into Applications; disc-autorip finds it there. Without it, such titles are kept whole and go to the review folder.
 - Optional: [FFmpeg](https://ffmpeg.org/download.html#build-mac), for recovery tier 4. Download the `ffmpeg` program and put it in the tools folder (the setup list has a button that opens it). Without it, tier 4 is skipped.
@@ -63,7 +64,7 @@ On Linux (tested on Ubuntu and Debian; other distributions need the same tools):
 
 - An optical drive (`/dev/sr0`), and Python 3.10 or newer.
 - MakeMKV for Linux, built from `makemkv-oss` and `makemkv-bin` as described in the [MakeMKV forum](https://forum.makemkv.com/forum/viewtopic.php?f=3&t=224), or from your distribution's packages.
-- `sudo apt install mkvtoolnix gddrescue ffmpeg libsecret-tools libnotify-bin udisks2 eject`. The setup check names any that are missing.
+- `sudo apt install mkvtoolnix gddrescue ffmpeg libsecret-tools libnotify-bin udisks2 eject faketime`. The setup check names any that are missing. `faketime` is only for the warning a week before MakeMKV's key expires.
 - To read a damaged disc directly (recovery tier 3), your user has to be in the drive's group, usually `cdrom`: `sudo usermod -aG cdrom $USER`, then log out and back in.
 
 ## Install
@@ -252,7 +253,9 @@ Tier 4 output can have a glitch, a frozen frame or a few missing seconds near th
 
 ## Media servers
 
-Under **Where rips go**, **Tell Plex or Emby about new rips** takes the server's address and a token (saved in the keychain). After each disc, autorip asks the server to scan its libraries, so new rips show up straight away. Jellyfin works the same way and has its own setting.
+Under **Where rips go**, **Tell Plex, Emby or Kodi about new rips** takes the server's address and a token (saved in the keychain; for Kodi, its web server's user and password). After each disc, autorip asks the server to scan its libraries, so new rips show up straight away. **Test** asks them all now and says what each answered. Jellyfin works the same way and has its own setting.
+
+Kodi scans its own video sources, so one of them has to be the library folder, and **Allow remote control via HTTP** has to be on (Kodi's Settings, Services, Control).
 
 ## Home Assistant
 
@@ -260,7 +263,7 @@ Under **Where rips go**, **Tell Plex or Emby about new rips** takes the server's
 
 [![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FTeebooTed%2Fdisc-autorip%2Fblob%2Fmain%2Fpackaging%2Fhome-assistant%2Fdisc_autorip_notifications.yaml)
 
-It needs an MQTT broker; on Home Assistant OS that's the Mosquitto add-on. [docs/home-assistant.md](docs/home-assistant.md) walks through the whole setup.
+It needs an MQTT broker; on Home Assistant OS that's the Mosquitto add-on. [docs/home-assistant.md](docs/home-assistant.md) walks through the whole setup, and has a [dashboard card](packaging/home-assistant/dashboard_card.yaml) to paste in. New versions of disc-autorip show in Home Assistant's update list (Settings, Updates), and a **MakeMKV key** sensor says when the key runs out.
 
 ## Overnight upkeep
 
@@ -303,6 +306,7 @@ python3 autorip.py --settings          # the settings screen
 python3 autorip.py --check             # what's installed and configured
 python3 autorip.py --selftest          # try every part for real, no disc needed (--no-notify to skip the test notification)
 python3 autorip.py --diagnostics       # a zip for bug reports, with personal details replaced
+python3 autorip.py --disc-report       # how the last disc's titles looked and what was picked (or --disc-report FP)
 python3 autorip.py --install-agent     # install or reinstall the background job
 python3 autorip.py --uninstall-agent   # remove it
 python3 autorip.py --build-hold        # build the hold_disc helper
@@ -360,6 +364,10 @@ python3 autorip.py --eject             # refuses while a rip is running
 ## Troubleshooting
 
 **Home Assistant says "No route to host" but the address is right.** macOS's Local Network privacy setting is blocking the background job. With disc-autorip.app, run **Check permissions** in the setup list and allow disc-autorip. With Homebrew or a clone, the most reliable fix is the menu-bar app: it sends the push itself, and macOS asks once whether to allow it. Reinstalling the background job (the settings screen, or `--install-agent`) sets up the network helpers, which send the push with `/usr/bin/curl` from outside Python; `logs/autorip.log` then says "sent by the Home Assistant sender". Failed pushes are kept in `state/ha_spool_failed/`.
+
+**The wrong titles were ripped** (an extra instead of the film, a film taken for TV, or the other way round). Pick the disc under **Name a disc**, choose **Save disc report**, and attach the file to a [Wrong titles picked](../../issues/new?template=wrong_titles.md) issue, saying which titles it should have ripped. The report holds only the disc's title lengths and layout. It becomes a test case, so that disc keeps working in later versions. To get the disc right now, name it as a movie or TV show in the same form.
+
+**Discs stopped ripping, and the log says MakeMKV's key expired.** The free beta key lasts a month or two, and MakeMKV deletes it when it runs out (in our tests, at midnight UTC at the start of the last day of the month the forum names). Paste the current key from the [MakeMKV forum](https://forum.makemkv.com/forum/viewtopic.php?t=1053) into MakeMKV (Help, Register), or into the add-on's options or `MAKEMKV_KEY` in Docker, then put the disc back in. A purchased key never expires.
 
 **A disc isn't picked up again after I fixed something.** Each disc is remembered once it's handled, including failures and "not enough space". Pick it under **Name a disc** and save with **Rip this disc again now** turned on. Or remove its line from `state/processed.json`.
 

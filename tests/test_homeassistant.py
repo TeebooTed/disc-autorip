@@ -319,6 +319,64 @@ class Off(Base):
         self.assertIn("mqtt.host", errs)
 
 
+class Extras(Base):
+    """The update entity (not in the add-on), the MakeMKV key sensor, and a notification's kind."""
+    def test_update_entity_from_the_daily_check(self):
+        t = self.ha.Topics(self.ha.settings())
+        d = self.ha.discovery(t)
+        up = d["homeassistant/update/test_node/update/config"]
+        self.assertIsNone(up["name"]); self.assertNotIn("command_topic", up)       # shown, installed by hand
+        self.assertEqual(up["state_topic"], "disc_autorip/test_node/attributes/update")
+        A = self.A.pkg
+        self.assertEqual(self.ha.update_payload()["latest_version"], A.config.__version__)   # never checked yet
+        A.config.save_json_atomic(A.updates.CACHE, {"t": 0, "repo": "TeebooTed/disc-autorip",
+                                                    "release": {"tag": "v9.0.0", "url": "https://example.invalid/r"}})
+        b, c = self.bridge(); b.publish_state(force=True)
+        u = c.last("disc_autorip/test_node/attributes/update")
+        self.assertEqual((u["installed_version"], u["latest_version"], u["release_url"]),
+                         (A.config.__version__, "9.0.0", "https://example.invalid/r"))
+        self.assertIn("release_summary", u)
+        with mock.patch("urllib.request.urlopen", side_effect=AssertionError("the bridge never goes online")):
+            self.ha.update_payload()
+        with mock.patch.object(A.addon, "ADDON", True):                         # Home Assistant lists those itself
+            self.assertNotIn("homeassistant/update/test_node/update/config", self.ha.discovery(t))
+            self.assertNotIn("update", self.ha.snapshot()[1])
+
+    def test_makemkv_key_sensor(self):
+        A = self.A.pkg
+        A.config.save_json_atomic(A.mkvkey.STATE, {"status": "expiring", "expires": "31 January 2027", "checked": 5})
+        b, c = self.bridge(); b.publish_state(force=True)
+        self.assertEqual(c.last("disc_autorip/test_node/state")["key"], "expiring")
+        self.assertEqual(c.last("disc_autorip/test_node/attributes/key")["expires"], "31 January 2027")
+        cfg = self.ha.discovery(self.ha.Topics(self.ha.settings()))["homeassistant/sensor/test_node/makemkv_key/config"]
+        self.assertIn("expiring", cfg["options"]); self.assertEqual(cfg["entity_category"], "diagnostic")
+
+    def test_a_notification_can_say_it_needs_attention(self):
+        self.ha.queue_notification("MakeMKV key expires soon", "...", kind="attention")
+        self.ha.queue_notification("Disc finished", "...")
+        b, c = self.bridge(); b.tick()
+        kinds = [e["event_type"] for e in c.all("disc_autorip/test_node/event/notification")]
+        self.assertEqual(sorted(kinds), ["attention", "info"])
+
+
+class DashboardCard(Base):
+    """Every entity the sample card names is one the device has, under the id Home Assistant gives it."""
+    def test_entities_exist(self):
+        try: import yaml
+        except ImportError: self.skipTest("PyYAML is not installed")
+        import re
+        here = os.path.dirname(os.path.abspath(__file__))
+        with open(os.path.join(here, "..", "packaging", "home-assistant", "dashboard_card.yaml")) as f:
+            text = f.read()
+        yaml.safe_load(text)
+        slug = lambda name: re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+        known = {f"{comp}.disc_autorip_{slug(cfg['name'])}" for comp, _o, cfg in self.ha.entities(self.ha.Topics(self.ha.settings()))
+                 if cfg.get("name")}
+        used = set(re.findall(r"\b(?:sensor|binary_sensor|switch|select|button|event)\.disc_autorip_[a-z0-9_]+", text))
+        self.assertTrue(used)
+        self.assertEqual(used - known, set())
+
+
 class Packets(unittest.TestCase):
     def setUp(self):
         from disc_autorip import mqtt
@@ -357,7 +415,11 @@ class Blueprint(unittest.TestCase):
     def test_shape(self):
         bp = self.bp
         self.assertEqual(bp["blueprint"]["domain"], "automation")
-        self.assertEqual(set(bp["blueprint"]["input"]), {"notification_entity", "notify_service", "action_topic"})
+        self.assertEqual(set(bp["blueprint"]["input"]), {"notification_entity", "notify_service", "action_topic", "kinds",
+                                                         "open_on_tap"})
+        opts = [o["value"] for o in bp["blueprint"]["input"]["kinds"]["selector"]["select"]["options"]]
+        self.assertEqual(opts, self.m.NOTIFY_TYPES if hasattr(self, "m") else ["info", "attention", "question"])
+        self.assertEqual(bp["blueprint"]["input"]["kinds"]["default"], opts)
         self.assertEqual(bp["blueprint"]["input"]["action_topic"]["default"], "disc_autorip/action")
         self.assertEqual(bp["triggers"][0]["entity_id"], ("input", "notification_entity"))
         self.assertEqual(bp["triggers"][1]["event_type"], "mobile_app_notification_action")
@@ -371,6 +433,22 @@ class Blueprint(unittest.TestCase):
         self.assertFalse(re.match(pat, "OTHER_ACTION"))
         for key in ("title", "message", "actions", "tag", "quiet"):
             self.assertIn(f"n.{key}", self.text)
+
+    def test_phone_data_template(self):
+        """The notification's data, rendered the way Home Assistant does (Jinja, then read back as a Python value)."""
+        try: import jinja2
+        except ImportError: self.skipTest("Jinja2 is not installed")
+        import ast
+        tpl = self.bp["actions"][0]["choose"][0]["sequence"][1]["data"]["data"]
+        env = jinja2.Environment()
+        n = {"tag": "disc-autorip-0123456789ab", "actions": [{"action": "DAR_KEEP_0123456789ab", "title": "Keep"}],
+             "quiet": True}
+        d = ast.literal_eval(env.from_string(tpl).render(n=n, open_on_tap=""))
+        self.assertEqual(d, {"tag": "disc-autorip-0123456789ab", "group": "disc-autorip", "actions": n["actions"],
+                             "push": {"interruption-level": "passive"}})
+        d = ast.literal_eval(env.from_string(tpl).render(n={}, open_on_tap="/lovelace/discs"))
+        self.assertEqual((d["url"], d["clickAction"], d["tag"], d["push"]), ("/lovelace/discs", "/lovelace/discs",
+                         "disc-autorip", {"interruption-level": "active"}))
 
 
 from _broker import Broker                             # noqa: E402
