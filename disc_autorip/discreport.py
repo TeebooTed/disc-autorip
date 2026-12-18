@@ -21,9 +21,9 @@ def _path(fp):
     return os.path.join(DIR, hashlib.sha1(fp.encode("utf-8", "replace")).hexdigest()[:16] + ".json")
 
 def _title(t):
-    return {"id": t["id"], "secs": t["secs"], "bytes": t["bytes"], "chapters": t["chapters"], "file": t["file"],
-            "name": t["name"], "seg_order": list(t["seg_order"]), "audio_langs": sorted(t["audio_langs"]),
-            "video": t.get("video") or {}}
+    return {"id": t["id"], "secs": t.get("secs", 0), "bytes": t.get("bytes", 0), "chapters": t.get("chapters", 0),
+            "file": t.get("file", ""), "name": t.get("name", ""), "seg_order": list(t.get("seg_order") or []),
+            "audio_langs": sorted(t.get("audio_langs") or []), "video": t.get("video") or {}}
 
 def picked_ids(kind, main):
     if kind == "movie" and main: return [main["id"]]

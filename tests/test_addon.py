@@ -28,6 +28,12 @@ class FakeSupervisor:
                 data = json.dumps(body).encode()
                 self.send_response(200 if body["result"] == "ok" else 400)
                 self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+            def do_POST(self):
+                outer.calls.append(("POST " + self.path, self.headers.get("Authorization")))
+                ok = self.headers.get("Authorization") == "Bearer sv-token" and self.path == "/addons/self/restart"
+                data = json.dumps({"result": "ok" if ok else "error", "data": {}}).encode()
+                self.send_response(200 if ok else 403)
+                self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
         self.srv = http.server.HTTPServer(("127.0.0.1", 0), H)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.srv.server_address[1]}"
@@ -133,6 +139,22 @@ class Options(unittest.TestCase):
         moved = mock.patch("shutil.disk_usage", return_value=mock.Mock(total=2 * 10**12, free=10**12))
         with moved:                                                  # Home Assistant's data moved to a big disk
             self.assertIsNone(A.addon.storage_warning(lib, lib))
+
+    def test_a_new_drive_without_mknod_restarts_the_add_on_once(self):
+        A = self.A
+        restarts = lambda: [c for c in self.sup.calls if c[0] == "POST /addons/self/restart"]
+        with mock.patch.object(A.config, "log") as log:
+            self.assertTrue(A.addon.restart_for_drives(["sr0 11:0", "sg1 21:1"]))
+            self.assertEqual(restarts(), [("POST /addons/self/restart", "Bearer sv-token")])
+            self.assertIn("restarting the add-on", log.call_args[0][0])
+            # back up and the drive still has no file (sr4, say): not again, and it says why, once
+            self.assertFalse(A.addon.restart_for_drives(["sg1 21:1", "sr0 11:0"]))
+            self.assertFalse(A.addon.restart_for_drives(["sr0 11:0", "sg1 21:1"]))
+            self.assertEqual(len(restarts()), 1)
+            self.assertEqual(sum("Only /dev/sr0-sr3" in c.args[0] for c in log.call_args_list), 1)
+            self.assertFalse(A.addon.restart_for_drives([]))                  # nothing missing
+            self.assertTrue(A.addon.restart_for_drives(["sr1 11:1"]))          # another drive: tried again
+        self.assertEqual(len(restarts()), 2)
 
     def test_no_fuse_advice_in_the_add_on(self):
         ids = {i["id"] for i in self.A.setup.check_items()}

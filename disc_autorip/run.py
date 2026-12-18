@@ -194,7 +194,7 @@ def _run_locked():
     if jf_name: name = jf_name
     m = re.search(r"\((\d{4})\)$", name)
     if m: year, name = int(m.group(1)), name[:m.start()].strip()
-    status, info_ = detect.check_library(name, lib)
+    status, info_ = detect.check_library(name, lib, year)
     config.log(f"library check '{name}' ({year}): {status} {info_ or ''}")
     if up:
         status = "upgrade"           # answered: replace the library copy

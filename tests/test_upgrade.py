@@ -91,6 +91,30 @@ class Matching(unittest.TestCase):
         self.assertEqual(self.check("TOY_STORY_3"), ("absent", None))
         self.assertEqual(self.A.series_entries("Toy Story 3", self.lib), [])
 
+    def test_words_in_front_make_a_different_film(self):
+        # Reported Dec 18: "The LEGO Batman Movie" was taken as a copy of "BATMAN (1964)".
+        self.film("BATMAN (1964)/BATMAN (1964).mkv")
+        for name in ("The LEGO Batman Movie", "LEGO_BATMAN_MOVIE", "LEGOBATMAN", "The Lego Batman Movie (2017)"):
+            self.assertEqual(self.check(name), ("absent", None), name)
+        self.assertEqual(self.A.check_library("The Lego Batman Movie", self.lib, 2017), ("absent", None))
+
+    def test_edition_words_are_still_asked_about(self):
+        self.film("Avatar (2009)/Avatar (2009).mkv"); self.film("Frozen/Frozen.mkv")
+        for name in ("Avatar Extended Collectors Edition", "AVATAR_EXTENDED", "Disney Frozen"):
+            status = self.check(name)[0]
+            self.assertEqual(status, "absent" if name == "Disney Frozen" else "ambiguous", name)
+        self.assertEqual(self.check("Frozen The Movie")[0], "ambiguous")
+
+    def test_a_film_with_another_year_is_a_different_film(self):
+        self.film("BATMAN (1964)/BATMAN (1964).mkv")
+        self.assertEqual(self.A.check_library("Batman", self.lib, 1989), ("absent", None))       # a remake
+        self.assertEqual(self.A.check_library("Batman", self.lib, 1965)[0], "present")          # a year out: same film
+        self.assertEqual(self.A.check_library("Batman", self.lib)[0], "present")                # no year known
+        self.film("Blade Runner (1982)/Blade Runner (1982).mkv")
+        self.assertEqual(self.A.check_library("Blade Runner 2049", self.lib, 2017), ("absent", None))
+        self.film("Dune/Dune.mkv")                                                               # no year on the folder
+        self.assertEqual(self.A.check_library("Dune", self.lib, 2021)[0], "present")
+
     def test_set_and_disc_numbers_still_count(self):
         self.film("Inuyasha Set 2/Inuyasha Set 2.mkv")
         self.assertEqual(self.check("INUYASHA SET 3"), ("absent", None))

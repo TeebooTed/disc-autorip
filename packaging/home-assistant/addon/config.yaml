@@ -11,13 +11,10 @@ arch:
   - aarch64
   - amd64
 init: false              # the image has its own init (tini)
-startup: application
-boot: auto
 ingress: true            # the settings screen, in Home Assistant's sidebar
 ingress_port: 8765
 panel_icon: mdi:disc-player
 panel_title: Disc Autorip
-watchdog: tcp://[HOST]:[PORT:8765]
 timeout: 60              # seconds to stop: a rip being stopped gets DISC_AUTORIP_STOP_GRACE to close its files
 backup_exclude:          # rips in progress and logs (relative to the add-on's /data)
   - staging
@@ -58,9 +55,10 @@ devices:
   - /dev/sg14
   - /dev/sg15
 # A drive plugged in after the start: the Supervisor lets the add-on use it (it's in devices: above), and the add-on
-# creates its /dev file from /sys, which needs CAP_MKNOD (Docker's default, dropped on newer installs unless asked).
-privileged:
-  - MKNOD
+# creates its /dev file from /sys. That needs CAP_MKNOD, which installs from before September 2026 still give add-ons.
+# Where it's missing, the add-on restarts itself once, between discs, and the Supervisor hands it the drive at start.
+# (privileged: [MKNOD] isn't used: older Supervisors and the add-on linter don't accept it.)
+# The Supervisor's watchdog follows the image's Docker healthcheck.
 environment:
   DISC_AUTORIP_ADDON: "1"
   DISC_AUTORIP_TRUSTED_PROXY: 172.30.32.2     # Home Assistant's ingress proxy

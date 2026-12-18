@@ -560,23 +560,47 @@ def same_title(name, t, n=None):
     ka, kb = title_key(name), title_key(t)
     return ka[1] is not None and ka == kb
 
-def check_library(name, lib_dir):
-    """Return ('present', match) | ('absent', None) | ('ambiguous', [matches]) | ('unknown', reason)."""
+# Words that make a different name for the same film ("Avatar Extended Edition", "Frozen The Movie"), as norm() leaves them.
+EDITION_WORDS = re.compile(r"^(?:the|movie|film|extended|edition|special|collectors?|ultimate|anniversary|\d+(?:st|nd|rd|th)|"
+                           r"directors?|cut|final|theatrical|unrated|uncut|remastered|restored|definitive|criterion|imax|"
+                           r"widescreen|fullscreen|3d|hd|4k|uhd|hdr|bluray|dvd|digital|version|redux)+$")
+
+def year_of(s):
+    m = re.search(r"\((\d{4})\)", s or "")
+    return int(m.group(1)) if m else None
+
+def other_year(t, year):
+    """True when both years are known and they are different films' years ("Batman (1966)" is not a 2017 film).
+    One year apart is allowed: release dates differ by country."""
+    y = year_of(t)
+    return bool(year and y and abs(int(year) - y) > 1)
+
+def near_name(n, t):
+    """A name that may be the same film: nearly the same spelling, the library name followed by more words
+    ("Blade Runner 2049" / "Blade Runner", "Star Wars Episode IV" / "Star Wars"), or the same name plus edition words
+    anywhere ("Avatar Extended Edition"). Not the name with words in front: "The LEGO Batman Movie" is not "Batman"."""
+    if difflib.SequenceMatcher(None, t, n).ratio() >= 0.8: return True
+    short, long_ = sorted((n, t), key=len)
+    if len(short) < 5 or short not in long_: return False
+    return long_.startswith(short) or bool(EDITION_WORDS.match(long_.replace(short, "", 1)))
+
+def check_library(name, lib_dir, year=None):
+    """Return ('present', match) | ('absent', None) | ('ambiguous', [matches]) | ('unknown', reason).
+    year: the film's year when Jellyfin or TMDB knows it; library entries named with another year are other films."""
     n = norm(name)
     hits = jellyfin_search(name)
     if hits:
-        exact = [h for h in hits if same_title(name, h, n)]
+        exact = [h for h in hits if same_title(name, h, n) and not other_year(h, year)]
         if exact: return "present", exact[0]
     titles = library_titles(lib_dir) if lib_dir else None
     if titles is None and hits is None:
         return "unknown", "no library access (NAS Movies folder not readable)"
     titles = titles or []
-    exact = [t for t in titles if same_title(name, t, n)]
+    exact = [t for t in titles if same_title(name, t, n) and not other_year(t, year)]
     if exact: return "present", exact[0]
     # Near matches: asked about, never taken as the same film. A different sequel number is a different film.
     close = [t for t in titles + (hits or []) if lib_norm(t) and qualifiers_match(name, t) and not sequel_conflict(name, t)
-             and (difflib.SequenceMatcher(None, lib_norm(t), n).ratio() >= 0.8
-                  or (len(n) >= 5 and (n in lib_norm(t) or lib_norm(t) in n)))]
+             and not other_year(t, year) and near_name(n, lib_norm(t))]
     if close: return "ambiguous", sorted(set(close))
     return "absent", None
 

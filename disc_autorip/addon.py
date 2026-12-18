@@ -8,7 +8,7 @@ DISC_AUTORIP_ADDON=1. At every start, `autorip --serve` calls apply(), which:
 
 The settings screen is opened from Home Assistant's sidebar (ingress). Home Assistant has already signed you in, so
 requests from its ingress proxy (DISC_AUTORIP_TRUSTED_PROXY, 172.30.32.2) need no second password."""
-import json, os, urllib.request
+import json, os, time, urllib.request
 from . import config, host
 
 ADDON = host.CONTAINER and os.environ.get("DISC_AUTORIP_ADDON", "") == "1"
@@ -63,6 +63,41 @@ def supervisor(path):
         config.log(f"add-on: Supervisor {path}: {str(e)[:160]}")
         return None
     return d.get("data") if isinstance(d, dict) and d.get("result") == "ok" else None
+
+RESTART_MARK = os.path.join(config.STATE_DIR, "addon_restart.json")
+
+def supervisor_post(path):
+    """POST to a Supervisor API path; True if it answered 2xx."""
+    token = os.environ.get("SUPERVISOR_TOKEN", "")
+    if not token: return False
+    req = urllib.request.Request(SUPERVISOR + path, data=b"", method="POST",
+                                 headers={"Authorization": f"Bearer {token}"})
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=30) as r:
+            return 200 <= r.status < 300
+    except Exception as e:
+        config.log(f"add-on: Supervisor {path}: {str(e)[:160]}")
+        return False
+
+def restart_for_drives(missing):
+    """A drive was plugged in after the start and its /dev file couldn't be made here (no CAP_MKNOD on newer
+    installs). Restart the add-on through the Supervisor, which hands it every drive on the devices: list at start.
+    Called between discs only. Once per set of drives: if a restart didn't help (a drive past sr3 or sg15, say),
+    it isn't restarted again for the same drives."""
+    if not ADDON or not missing: return False
+    try:
+        with open(RESTART_MARK, encoding="utf-8") as f: last = json.load(f)
+    except (OSError, ValueError): last = {}
+    if sorted(missing) == last.get("drives"):
+        if not last.get("said"):
+            config.log("add-on: restarting didn't give the add-on " + ", ".join(missing) + ". Only /dev/sr0-sr3 and "
+                       "/dev/sg0-sg15 can be given to it; unplug other USB storage devices, or report it on GitHub.")
+            last["said"] = True; config.save_json_atomic(RESTART_MARK, last)
+        return False
+    os.makedirs(config.STATE_DIR, exist_ok=True)
+    config.save_json_atomic(RESTART_MARK, {"drives": sorted(missing), "t": time.time()})
+    config.log("add-on: a drive was plugged in (" + ", ".join(missing) + "); restarting the add-on to use it")
+    return supervisor_post("/addons/self/restart")
 
 def _mark():
     try:

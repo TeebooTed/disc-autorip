@@ -273,6 +273,19 @@ class SetupInContainer(Base):
         self.assertTrue(host._make_node(p, stat.S_IFBLK, (11, 1), log))       # another drive took the name
         self.assertEqual(os.minor(os.stat(p).st_rdev), 1)
 
+    def test_which_drives_have_no_device_file(self):
+        host = self.A.host
+        sysb, dev = self.fake_sys()
+        with mock.patch.object(host, "SYS_BLOCK", sysb), mock.patch.object(host, "DEV_DIR", dev):
+            self.assertEqual(host.drives_without_a_device_file(), ["sr0 11:0", "sg1 21:1"])
+            with mock.patch.object(host, "_node_ok", lambda p, k, n: p.endswith("sr0")):
+                self.assertEqual(host.drives_without_a_device_file(), ["sg1 21:1"])
+        # mknod refused (no CAP_MKNOD): said once, not every minute
+        log = mock.Mock()
+        with mock.patch.object(host.os, "mknod", side_effect=PermissionError(1, "Operation not permitted")):
+            for _ in range(3): self.assertFalse(host._make_node(os.path.join(dev, "sr0"), stat.S_IFBLK, (11, 0), log))
+        self.assertEqual(log.call_count, 1); self.assertIn("Operation not permitted", log.call_args[0][0])
+
     def test_stop_grace(self):
         serve = self.A.serve
         for env, want in ((None, 5), ("40", 40), ("0", 1), ("9999", 280), ("soon", 5)):

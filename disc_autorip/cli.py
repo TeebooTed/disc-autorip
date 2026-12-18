@@ -1,5 +1,5 @@
 """Command line: autorip.py and the disc-autorip command."""
-import argparse, json, os, sys
+import argparse, json, os, re, sys
 import signal as _signal
 from . import (app, config, coverage, detect, diagnostics, discreport, drive, library, maintenance, permissions, recovery, run,
                selftest, setup, tv)
@@ -131,7 +131,9 @@ def main():
     if a.settings:
         import autorip_settings; sys.exit(autorip_settings.main(rest))
     if a.dry_run_title:
-        print(detect.check_library(a.dry_run_title, a.library or library.nas_movies_dir())); sys.exit(0)
+        t = a.dry_run_title; y = detect.year_of(t)          # "Name (2017)" checks with that year
+        if y: t = re.sub(r"\s*\(\d{4}\)\s*$", "", t)
+        print(detect.check_library(t, a.library or library.nas_movies_dir(), y)); sys.exit(0)
     if a.parse_info:
         if a.overrides:
             if not config.CFG.has_section("general"): config.CFG.add_section("general")
