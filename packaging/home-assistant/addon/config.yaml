@@ -2,7 +2,7 @@
 # version must be a published tag of `image` (the docker workflow publishes one for every release tag), and the
 # same as disc_autorip/config.py's __version__; the test workflow checks that.
 name: Disc Autorip
-version: "1.1.0-rc1"
+version: "1.1.0-rc2"
 slug: disc_autorip
 description: Rip DVDs and Blu-rays automatically when you put one in a drive plugged into Home Assistant
 url: https://github.com/TeebooTed/disc-autorip
