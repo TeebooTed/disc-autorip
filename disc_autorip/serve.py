@@ -83,9 +83,15 @@ def _signal_group(pgid, sig):
     try: os.killpg(pgid, sig)
     except OSError: pass
 
-def _reap_group(pgid, grace=5):
+def stop_grace():
+    """Seconds a stopped rip gets to close its files before it's killed. 5 fits inside `docker stop`'s 10; the
+    add-on sets more (DISC_AUTORIP_STOP_GRACE), with a longer timeout in its config.yaml, for writes to a NAS."""
+    try: return max(1, min(int(os.environ.get("DISC_AUTORIP_STOP_GRACE", "5")), 280))
+    except ValueError: return 5
+
+def _reap_group(pgid, grace=None):
     """After a stop: give what's left of the job (MakeMKV closing its files) a few seconds, then kill it."""
-    end = time.monotonic() + grace
+    end = time.monotonic() + (stop_grace() if grace is None else grace)
     while time.monotonic() < end:
         try: os.killpg(pgid, 0)
         except OSError: return

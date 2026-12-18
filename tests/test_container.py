@@ -14,10 +14,13 @@ def write(p, text, mode=None):
 
 def alive(pid):
     """Running (not gone, and not a zombie waiting for init to reap it)."""
-    try:
-        with open(f"/proc/{pid}/stat") as f: return f.read().rsplit(")", 1)[1].split()[0] != "Z"
-    except OSError:
-        return False
+    if os.path.isdir("/proc/self"):
+        try:
+            with open(f"/proc/{pid}/stat") as f: return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+        except OSError:
+            return False
+    r = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)   # macOS: no /proc
+    return r.returncode == 0 and bool(r.stdout.strip()) and not r.stdout.strip().startswith("Z")
 
 def read(p):
     with open(p) as f: return f.read()
@@ -221,7 +224,18 @@ class SetupInContainer(Base):
         with mock.patch.object(A.host, "on_a_mount", return_value=True):
             self.assertEqual({i["id"]: i for i in A.setup.check_items()}["library"]["status"], "ok")
             self.assertTrue(A.library.mount_nas())
-        self.assertTrue(A.host.on_a_mount("/proc/self"))             # /proc is always a mount
+        lib_parent = os.path.dirname(lib)                            # a mount anywhere above the folder counts
+        with mock.patch.object(A.host.os.path, "ismount", side_effect=lambda p: p == os.path.realpath(lib_parent)):
+            self.assertTrue(A.host.on_a_mount(os.path.join(lib, "Movies")))
+        with mock.patch.object(A.host.os.path, "ismount", return_value=False):
+            self.assertFalse(A.host.on_a_mount(lib))                 # only the container's own layer
+
+    def test_stop_grace(self):
+        serve = self.A.serve
+        for env, want in ((None, 5), ("40", 40), ("0", 1), ("9999", 280), ("soon", 5)):
+            with mock.patch.dict(os.environ, {} if env is None else {"DISC_AUTORIP_STOP_GRACE": env}):
+                if env is None: os.environ.pop("DISC_AUTORIP_STOP_GRACE", None)
+                self.assertEqual(serve.stop_grace(), want)
 
     def test_makemkv_key_advice(self):
         A = self.A

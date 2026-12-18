@@ -45,8 +45,10 @@ class Options(unittest.TestCase):
         self.sup = FakeSupervisor(dict(self.MQTT))
         self.addCleanup(self.sup.close)
         self.opts = os.path.join(self.T, "options.json")
+        self.adata = os.path.join(self.T, "addon-data"); os.makedirs(self.adata)
         env = {"DISC_AUTORIP_ADDON_OPTIONS": self.opts, "DISC_AUTORIP_SUPERVISOR_URL": self.sup.url,
-               "SUPERVISOR_TOKEN": "sv-token", "HOME": os.path.join(self.T, "home")}
+               "SUPERVISOR_TOKEN": "sv-token", "HOME": os.path.join(self.T, "home"),
+               "DISC_AUTORIP_ADDON_DATA": self.adata}
         p = mock.patch.dict(os.environ, env); p.start(); self.addCleanup(p.stop)
         self.addCleanup(lambda: os.environ.update(DISC_AUTORIP_CONTAINER="0", DISC_AUTORIP_ADDON="0"))
         os.makedirs(os.path.join(self.T, "data"))
@@ -112,6 +114,26 @@ class Options(unittest.TestCase):
         self.assertEqual(A.addon.apply(), [])
         self.assertNotIn("host = core-mosquitto", self.lines())
 
+    def test_warns_when_rips_would_fill_home_assistants_own_storage(self):
+        A = self.A
+        green = mock.patch("shutil.disk_usage", return_value=mock.Mock(total=32 * 10**9, free=20 * 10**9))
+        lib = os.path.join(self.T, "media")                          # same disk as the add-on's /data
+        with green, mock.patch.object(A.config, "log") as log:
+            self.options(library_folder=lib)
+            A.addon.apply()
+            self.assertIn("WARNING: The library and staging are on Home Assistant's own storage "
+                          "(32 GB disk, 20 GB free)", " ".join(c.args[0] for c in log.call_args_list))
+            A.config.CFG.read(A.config.CONFIG_FILE)                    # as the settings screen would
+            item = {i["id"]: i for i in A.setup.check_items()}["storage"]
+            self.assertEqual(item["status"], "warn"); self.assertIn("Add network storage", item["fix"])
+            nas = os.path.join(lib, "nas")                           # network storage: another disk
+            with mock.patch.object(A.addon, "_dev", side_effect=lambda p: 2 if p.startswith(nas) else 1):
+                self.assertIsNone(A.addon.storage_warning(nas, nas + "/.disc-autorip-staging"))
+                self.assertTrue(A.addon.storage_warning(nas, self.T).startswith("Staging is on"))
+        moved = mock.patch("shutil.disk_usage", return_value=mock.Mock(total=2 * 10**12, free=10**12))
+        with moved:                                                  # Home Assistant's data moved to a big disk
+            self.assertIsNone(A.addon.storage_warning(lib, lib))
+
     def test_no_fuse_advice_in_the_add_on(self):
         ids = {i["id"] for i in self.A.setup.check_items()}
         self.assertNotIn("fuse", ids)
@@ -139,6 +161,14 @@ class Tier3WithoutFuse(unittest.TestCase):
                 self.assertTrue(src.startswith("file:"))
                 self.assertTrue(os.path.islink(os.path.join(src[5:], "VIDEO_TS")))
         un.assert_called_once()
+
+    def test_what_to_do_when_a_blu_ray_iso_without_discatt_fails(self):
+        R = self.A.recovery
+        d = tempfile.mkdtemp(); discatt = os.path.join(d, "discatt.dat")
+        with open(discatt, "wb") as f: f.write(b"x")
+        self.assertIn("copy discatt.dat next to its BDMV folder", R.iso_help("iso:/x/disc.iso", discatt, d))
+        self.assertEqual(R.iso_help("file:" + d, discatt, d), "")          # mounted: discatt.dat was beside it
+        self.assertEqual(R.iso_help("iso:/x/disc.iso", None, d), "")        # a DVD
 
     def test_an_error_while_ripping_isnt_mistaken_for_a_mount_failure(self):
         R = self.A.recovery

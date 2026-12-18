@@ -76,6 +76,12 @@ def check_items():
                 host.raw_access_fix(dev), needed=recovery.rcb("tier3", True))
         if host.CONTAINER:
             from . import addon
+            if addon.ADDON:
+                warn = addon.storage_warning(library.lib_root() if library.lib_mode() == "folder" else "",
+                                             config.path("general", "staging_dir"))
+                items.append({"id": "storage", "label": "Where rips are kept", "status": "warn" if warn else "ok",
+                              "detail": warn or "not on Home Assistant's small internal storage", "fix": addon.STORAGE_FIX if warn else "",
+                              "brew": ""})
             if recovery.rcb("tier3", True) and not addon.ADDON:     # nothing an add-on user could change
                 fuse = os.path.exists("/dev/fuse")
                 optional("fuse", "Disc-image mounting (/dev/fuse)", fuse, "/dev/fuse",

@@ -11,7 +11,8 @@ disc. Home Assistant shows what it's doing, and your phone can tell you when it'
 - **Storage.** A Blu-ray rip is 20 to 50 GB (a 4K disc up to 100 GB). Home Assistant Green has 32 GB in all, so put
   the library on your NAS: **Settings**, **System**, **Storage**, **Add network storage**, with **Media** as its
   use. If you name it `nas`, it is at `/media/nas`. Moving Home Assistant's data to a big USB disk (same page)
-  works too.
+  works too. If the library or staging would be on Home Assistant's own storage of under 500 GB, the add-on's
+  log and the checklist in the sidebar warn you.
 - **A MakeMKV key.** MakeMKV is free while in beta: the current beta key is posted on the
   [MakeMKV forum](https://forum.makemkv.com/forum/viewtopic.php?t=1053) and changes every month or two. A purchased
   key never expires.

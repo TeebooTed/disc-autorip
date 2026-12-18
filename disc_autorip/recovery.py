@@ -467,8 +467,9 @@ def mounted_image(iso, discatt, workdir):
 def image_source(iso, discatt, workdir):
     """What MakeMKV opens for the disc image: the mounted image (file:FOLDER, with discatt.dat for a Blu-ray), or,
     where it can't be mounted (a container without FUSE rights, such as the Home Assistant add-on), the ISO file
-    itself (iso:FILE). A DVD image reads the same either way; a Blu-ray one needs MakeMKV to know the disc's keys,
-    which it usually does after reading the disc in the drive."""
+    itself (iso:FILE). A DVD image reads the same either way. A Blu-ray one can't have discatt.dat beside it
+    then (7-Zip can't unpack Blu-ray's UDF 2.50 to make a folder instead), so MakeMKV has to know the disc's keys
+    already, as it usually does after reading the disc in the drive; if not, see ISO_HELP."""
     with contextlib.ExitStack() as stack:
         try:
             src = "file:" + stack.enter_context(mounted_image(iso, discatt, workdir))
@@ -476,6 +477,12 @@ def image_source(iso, discatt, workdir):
             config.log(f"Tier 3: couldn't mount the image ({str(e)[:160]}); MakeMKV reads the ISO file directly")
             src = "iso:" + iso
         yield src
+
+def iso_help(source, discatt, outdir):
+    """What to do when a Blu-ray image read as an ISO file (without discatt.dat) didn't give the title."""
+    if not (source.startswith("iso:") and discatt and os.path.exists(discatt)): return ""
+    return (f"The image couldn't be mounted here, so MakeMKV read it without discatt.dat. Both are kept in {outdir}: "
+            "on a computer, mount the .iso, copy discatt.dat next to its BDMV folder, and open that folder in MakeMKV.")
 
 def match_title(orig, scanned):
     """Find the same title on a re-scan of the image: same playlist/file name, else same id and ~same length."""
@@ -643,6 +650,8 @@ def _ladder(d, tinfo, rip_dir, minlength, label, ctx):
                                       note=f"extracted from a ddrescue image ({bad} bytes unreadable)")
                     config.log(f"Tier 3 extraction failed for title {tid}: {e.get('why') or _fail_note(e)}")
                     res["notes"].append("Tier 3 extraction failed: " + (e.get("why") or _fail_note(e)))
+                    hint = iso_help(source, img.get("discatt"), ctx["outdir"])
+                    if hint: res["notes"].append(hint); config.log(hint)
                     # Tier 4a while the image is still mounted
                     if rcb("tier4", True):
                         res["tier"] = 4

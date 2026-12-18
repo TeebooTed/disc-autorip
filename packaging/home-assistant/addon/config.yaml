@@ -18,7 +18,7 @@ ingress_port: 8765
 panel_icon: mdi:disc-player
 panel_title: Disc Autorip
 watchdog: tcp://[HOST]:[PORT:8765]
-timeout: 30              # seconds to stop: a rip being stopped closes its files first
+timeout: 60              # seconds to stop: a rip being stopped gets DISC_AUTORIP_STOP_GRACE to close its files
 backup_exclude:          # rips in progress and logs (relative to the add-on's /data)
   - staging
   - logs
@@ -33,21 +33,35 @@ map:
     read_only: false
   - type: share
     read_only: false
-# Optical drives and their SCSI generic devices (MakeMKV talks to the drive through /dev/sgN). Paths that don't
-# exist on this machine are skipped.
+# Optical drives and their SCSI generic devices (MakeMKV talks to the drive through /dev/sgN). Every SCSI-like
+# device gets an sg number (USB sticks and disks too, and an eMMC or SSD on some machines), so the drive's can be
+# well above 0. Paths that don't exist on this machine are skipped.
 devices:
   - /dev/sr0
   - /dev/sr1
+  - /dev/sr2
+  - /dev/sr3
   - /dev/sg0
   - /dev/sg1
   - /dev/sg2
   - /dev/sg3
   - /dev/sg4
   - /dev/sg5
+  - /dev/sg6
+  - /dev/sg7
+  - /dev/sg8
+  - /dev/sg9
+  - /dev/sg10
+  - /dev/sg11
+  - /dev/sg12
+  - /dev/sg13
+  - /dev/sg14
+  - /dev/sg15
 environment:
   DISC_AUTORIP_ADDON: "1"
   DISC_AUTORIP_TRUSTED_PROXY: 172.30.32.2     # Home Assistant's ingress proxy
   DISC_AUTORIP_LIBRARY: /media
+  DISC_AUTORIP_STOP_GRACE: "40"               # under timeout: above
 options:
   library_folder: /media
   makemkv_key: ""

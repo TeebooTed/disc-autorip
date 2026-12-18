@@ -15,6 +15,34 @@ ADDON = host.CONTAINER and os.environ.get("DISC_AUTORIP_ADDON", "") == "1"
 OPTIONS = os.environ.get("DISC_AUTORIP_ADDON_OPTIONS") or "/data/options.json"
 SUPERVISOR = (os.environ.get("DISC_AUTORIP_SUPERVISOR_URL") or "http://supervisor").rstrip("/")
 MQTT_MARK = os.path.join(config.STATE_DIR, "addon_mqtt.json")      # the broker we set up, so we know it's ours
+DATA = os.environ.get("DISC_AUTORIP_ADDON_DATA") or "/data"        # the add-on's own folder: Home Assistant's disk
+STORAGE_FIX = ("Add your NAS in Home Assistant under Settings > System > Storage > Add network storage (usage: "
+               "Media), then set library_folder to /media/<its name> on the add-on's Configuration tab.")
+
+def _dev(path):
+    p = os.path.realpath(path)
+    while not os.path.exists(p) and p != "/": p = os.path.dirname(p)     # a folder not made yet: where it would go
+    return os.stat(p).st_dev
+
+def on_home_assistant_storage(path):
+    """path is on the same disk as the add-on's /data: Home Assistant's own storage (32 GB in all on a Green), not
+    network storage mounted under /media."""
+    try: return _dev(path) == _dev(DATA)
+    except OSError: return False
+
+BIG_DISK = 500 * 10**9     # Home Assistant's data moved to a disk this size or bigger: rips may live there
+
+def storage_warning(lib, staging):
+    """None, or what's wrong when rips would be kept on Home Assistant's own storage (a Green's 32 GB, an SD
+    card, a small SSD). Fine on a big disk Home Assistant's data was moved to."""
+    where = [w for w, p in (("the library", lib), ("staging", staging)) if p and on_home_assistant_storage(p)]
+    if not where: return None
+    import shutil
+    try: du = shutil.disk_usage(DATA)
+    except OSError: return None
+    if du.total >= BIG_DISK: return None
+    return (f"{' and '.join(where).capitalize()} {'is' if len(where) == 1 else 'are'} on Home Assistant's own "
+            f"storage ({du.total / 10**9:.0f} GB disk, {du.free / 10**9:.0f} GB free). One Blu-ray is 20-50 GB.")
 
 def options():
     try:
@@ -80,4 +108,6 @@ def apply():
     if key: serve.makemkv_key(key)
     pw = str(o.get("ui_password") or "")
     if pw: os.environ["DISC_AUTORIP_UI_PASSWORD"] = pw          # for the settings screen started after this
+    warn = storage_warning(lib, staging)
+    if warn: config.log(f"add-on: WARNING: {warn} {STORAGE_FIX}")
     return sets
