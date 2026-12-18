@@ -124,7 +124,11 @@ def compress_one(path):
     out = os.path.join(work, "compressing-" + os.path.basename(path))
     cmd = [config.find_tool("ffmpeg"), "-nostdin", "-y", "-v", "error", "-i", path, "-map", "0", "-c", "copy"] + encoder_args() + [out]
     config.log(f"compress: {path}")
-    p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    try:
+        p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    except OSError as e:                     # ffmpeg missing or not runnable: nothing was changed
+        config.log(f"compress: kept the original {path}: can't run ffmpeg: {e}")
+        return "kept"
     while p.poll() is None:
         time.sleep(10)
         if _should_stop():

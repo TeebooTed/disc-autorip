@@ -1,7 +1,7 @@
 """Home Assistant over MQTT: the MQTT client, discovery, the state the bridge publishes, commands and phone
 answers from Home Assistant, and events. The bridge's logic is tested against a fake client; the client and the
 whole bridge are also tested against a real Mosquitto broker when one is installed."""
-import importlib, json, os, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
+import importlib, json, os, shutil, subprocess, sys, threading, time, unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -373,42 +373,18 @@ class Blueprint(unittest.TestCase):
             self.assertIn(f"n.{key}", self.text)
 
 
-MOSQUITTO = shutil.which("mosquitto") or ("/usr/sbin/mosquitto" if os.path.exists("/usr/sbin/mosquitto") else None)
+from _broker import Broker                             # noqa: E402
 
 
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0)); return s.getsockname()[1]
-
-
-@unittest.skipUnless(MOSQUITTO, "mosquitto is not installed")
 class RealBroker(unittest.TestCase):
     """Against a real Mosquitto broker on a free local port, with a user name and password."""
     @classmethod
     def setUpClass(cls):
-        cls.dir = tempfile.mkdtemp()
-        cls.port = free_port()
-        pw = os.path.join(cls.dir, "passwd")
-        r = subprocess.run([shutil.which("mosquitto_passwd") or "/usr/bin/mosquitto_passwd", "-c", "-b", pw, "dar", "s3cret"],
-                           capture_output=True)
-        if r.returncode != 0: raise unittest.SkipTest("mosquitto_passwd didn't work")
-        os.chmod(pw, 0o600)
-        conf = os.path.join(cls.dir, "m.conf")
-        write(conf, f"listener {cls.port} 127.0.0.1\nallow_anonymous false\npassword_file {pw}\npersistence false\n"
-              + ("user root\n" if os.geteuid() == 0 else ""))
-        cls.log = open(os.path.join(cls.dir, "log"), "w")   # noqa: SIM115 (closed in tearDownClass)
-        cls.proc = subprocess.Popen([MOSQUITTO, "-c", conf], stdout=cls.log, stderr=cls.log)
-        for _ in range(50):
-            try:
-                socket.create_connection(("127.0.0.1", cls.port), timeout=0.2).close(); break
-            except OSError: time.sleep(0.1)
-        else:
-            cls.tearDownClass(); raise unittest.SkipTest("mosquitto didn't start")
+        cls.broker = Broker(users={"dar": "s3cret"}); cls.port = cls.broker.port
 
     @classmethod
     def tearDownClass(cls):
-        cls.proc.terminate(); cls.proc.wait(10); cls.log.close()
-        shutil.rmtree(cls.dir, ignore_errors=True)
+        cls.broker.close()
 
     def client(self, cid, **kw):
         from disc_autorip import mqtt

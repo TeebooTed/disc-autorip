@@ -2,13 +2,13 @@
 Assistant pushes are queued for ha-sender.sh, and the MQTT bridge's connection is made by nc in mqtt-relay.sh.
 The scripts are run for real here, with stand-ins for the keychain and Home Assistant, and a real Mosquitto
 broker when one is installed."""
-import http.server, json, os, plistlib, shutil, signal, socket, subprocess, sys, tempfile, threading, time, unittest
+import http.server, json, os, plistlib, shutil, signal, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _support import write                                     # noqa: E402
 from test_safety import Install                                 # noqa: E402
-from test_homeassistant import MOSQUITTO, free_port                    # noqa: E402
+from _broker import MOSQUITTO, Broker, free_port                         # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 SCRIPTS = os.path.join(ROOT, "disc_autorip", "launchd")
@@ -275,19 +275,11 @@ class Relay(unittest.TestCase):
     """mqtt-relay.sh end to end: nc holds the connection, the bridge speaks MQTT through the pipes."""
     @classmethod
     def setUpClass(cls):
-        cls.dir = tempfile.mkdtemp(); cls.port = free_port()
-        conf = os.path.join(cls.dir, "m.conf")
-        write(conf, f"listener {cls.port} 127.0.0.1\nallow_anonymous true\npersistence false\n"
-                    + ("user root\n" if os.geteuid() == 0 else ""))
-        cls.log = open(os.path.join(cls.dir, "log"), "w")   # noqa: SIM115 (closed in tearDownClass)
-        cls.proc = subprocess.Popen([MOSQUITTO, "-c", conf], stdout=cls.log, stderr=cls.log)
-        for _ in range(50):
-            try: socket.create_connection(("127.0.0.1", cls.port), timeout=0.2).close(); break
-            except OSError: time.sleep(0.1)
+        cls.broker = Broker(); cls.port = cls.broker.port
 
     @classmethod
     def tearDownClass(cls):
-        cls.proc.terminate(); cls.proc.wait(10); cls.log.close(); shutil.rmtree(cls.dir, ignore_errors=True)
+        cls.broker.close()
 
     def watcher(self):
         from disc_autorip import mqtt
