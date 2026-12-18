@@ -382,11 +382,26 @@ docker run -d --name disc-autorip --restart unless-stopped --device /dev/sr0 --d
 ```
 
 [docs/docker.md](docs/docker.md) covers finding the drive, Compose, a library on a NAS, Home Assistant and
-recovery tier 3. Home Assistant OS (Green, Yellow) runs only add-ons; an add-on built on this image is planned.
+recovery tier 3.
+
+### Home Assistant add-on
+
+On Home Assistant OS (Green, Yellow, and the OS on a Pi or PC) the same image runs as an add-on, with the drive
+plugged into Home Assistant itself. It opens from the sidebar, connects to Home Assistant's Mosquitto broker by
+itself, and saves rips to Home Assistant's media folder or to a NAS added under **Settings**, **System**,
+**Storage**.
+
+[![Add the repository to your Home Assistant.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FTeebooTed%2Fdisc-autorip)
+
+Or add `https://github.com/TeebooTed/disc-autorip` under **Settings**, **Add-ons**, **Add-on store**, the menu,
+**Repositories**. Then install **Disc Autorip**; its **Documentation** tab walks through the rest
+([packaging/home-assistant/addon/DOCS.md](packaging/home-assistant/addon/DOCS.md)).
 
 ## Releasing
 
 Push a tag like `v1.2.0`. The `release` workflow runs the tests, then builds the app for Apple silicon and Intel with `packaging/macos/build.sh`, signs it with your Developer ID, notarizes and staples it, and attaches the `.dmg` files to the GitHub release. It needs these repository secrets: `MACOS_CERT_P12` (base64 of your Developer ID Application certificate as .p12), `MACOS_CERT_PASSWORD`, and an App Store Connect API key as `NOTARY_KEY_P8` (base64 of the .p8), `NOTARY_KEY_ID` and `NOTARY_ISSUER_ID`. To build on your own Mac: `SIGN_IDENTITY="Developer ID Application: …" NOTARY_PROFILE=… packaging/macos/build.sh 1.2.0 arm64`. Without `SIGN_IDENTITY` the build is only ad-hoc signed. macOS ties privacy permissions to that exact build, so run **Check permissions** again after every ad-hoc rebuild.
+
+The add-on's version (`packaging/home-assistant/addon/config.yaml`) must match `__version__` in `disc_autorip/config.py` (the test workflow checks), because Home Assistant pulls the image tagged with the add-on's version. Home Assistant offers the update as soon as the change is on `main`, so push the tag with it: the image is published a few minutes later. To try an add-on change first, push it to a branch with a test version such as `1.1.0-rc1`, tag `v1.1.0-rc1`, and add the repository in Home Assistant as `https://github.com/TeebooTed/disc-autorip#that-branch`.
 
 The same tag runs the `docker` workflow, which publishes the image for amd64 and arm64 to `ghcr.io/<owner>/disc-autorip` with the version's tags and `latest`. It needs no secrets. After the first one, make the package public in its GitHub package settings.
 

@@ -230,6 +230,12 @@ class SetupInContainer(Base):
             item = {i["id"]: i for i in A.setup.check_items()}["makemkv_key"]
         self.assertIn("MAKEMKV_KEY", item["fix"])
 
+    def test_home_assistant_device_id_survives_recreating_the_container(self):
+        ha = self.A.homeassistant
+        with mock.patch.object(ha.socket, "gethostname", return_value="c1d32fd0394a"):
+            self.assertEqual(ha.node_id(), "disc_autorip")
+            self.assertEqual(ha.node_id("drive_2"), "drive_2")
+
     def test_bluray_by_size_when_udev_knows_nothing(self):
         host = self.A.host
         empty = subprocess.CompletedProcess([], 0, stdout="DEVNAME=/dev/sr0\n", stderr="")

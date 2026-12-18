@@ -19,7 +19,7 @@ never waits on the network: it only writes files the bridge reads.
     notify.notify) become events that automations can trigger on.
 """
 import configparser, fcntl, hashlib, json, os, re, socket, subprocess, sys, time
-from . import config, mqtt
+from . import config, host, mqtt
 
 LOCK = os.path.join(config.STATE_DIR, "mqtt.lock")
 OUTBOX = os.path.join(config.STATE_DIR, "ha_outbox")
@@ -65,7 +65,10 @@ def settings():
     return s
 
 def node_id(configured=""):
-    raw = configured or "disc_autorip_" + (socket.gethostname().split(".")[0] or "mac")
+    # A container's host name changes every time it is recreated (an update), which would make a new device in
+    # Home Assistant each time: there, one fixed id. Set node_id to tell two of them apart.
+    default = "disc_autorip" if host.CONTAINER else "disc_autorip_" + (socket.gethostname().split(".")[0] or "mac")
+    raw = configured or default
     return re.sub(r"[^a-z0-9_]+", "_", raw.lower()).strip("_") or "disc_autorip"
 
 def enabled():

@@ -234,7 +234,10 @@ def update_ini(text, updates):
             sec = m.group(1).strip(); out.append(line); continue
         km = re.match(r"^(\s*)([A-Za-z0-9_.\-]+)(\s*[=:]\s*)(.*)$", line)
         if km and sec is not None and (sec, km.group(2)) in pending:
-            out.append(f"{km.group(1)}{km.group(2)}{km.group(3)}{pending.pop((sec, km.group(2)))}")
+            v, sep = pending.pop((sec, km.group(2))), km.group(3)
+            if v and not km.group(4) and sep[:1].isspace() and not sep[-1:].isspace():
+                sep += " "                                    # "host =" (empty) -> "host = x", not "host =x"
+            out.append(f"{km.group(1)}{km.group(2)}{sep}{v}")
             continue
         out.append(line)
     if sec is not None:
@@ -685,6 +688,8 @@ def state_payload():
 
 # ---------------------------------------------------------------- remote mode (Docker): password and sessions
 REMOTE = {"on": False, "password": "", "sessions": {}, "fails": {}}
+# The Home Assistant add-on: requests from Home Assistant's ingress proxy were signed in by Home Assistant already.
+TRUSTED_PROXY = os.environ.get("DISC_AUTORIP_TRUSTED_PROXY", "").strip()
 SESSION_DAYS = 30
 COOKIE = "dar_session"
 LOGIN_PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
@@ -727,6 +732,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 
     def _session_ok(self):
+        if TRUSTED_PROXY and self.client_address[0] == TRUSTED_PROXY: return True
         from http.cookies import SimpleCookie
         try: c = SimpleCookie(self.headers.get("Cookie") or "")
         except Exception: return False
@@ -772,10 +778,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Frame-Options", "DENY")
+        # Remote mode may be shown inside Home Assistant (its ingress panel is a frame on the same site); never
+        # inside another site's page.
+        frame = "'self'" if REMOTE["on"] else "'none'"
+        self.send_header("X-Frame-Options", "SAMEORIGIN" if REMOTE["on"] else "DENY")
         self.send_header("Content-Security-Policy",
                          "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
-                         "connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
+                         f"connect-src 'self'; img-src 'self' data:; frame-ancestors {frame}")
         self.end_headers(); self.wfile.write(data)
 
     def _authed(self):

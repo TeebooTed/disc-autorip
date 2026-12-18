@@ -117,6 +117,8 @@ def run(max_runs=None, ui=True):
         if child[0] and child[0].poll() is None: _signal_group(child[0].pid, signal.SIGTERM)
     old = {s: signal.signal(s, stop) for s in (signal.SIGTERM, signal.SIGINT)}
     first_start(); makemkv_key()
+    from . import addon
+    if addon.ADDON: addon.apply()
     makemkv_setting("app_UpdateEnable", "0")      # a new MakeMKV comes with a new image, not from inside it
     ui_proc = _start_ui() if ui else None
     print(f"disc-autorip: serving; settings screen on port {UI_PORT}", flush=True)

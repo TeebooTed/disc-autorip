@@ -8,16 +8,17 @@ if ROOT not in sys.path: sys.path.insert(0, ROOT)
 os.environ.setdefault("DISC_AUTORIP_PLATFORM", "darwin")
 
 MODULES = ("host", "config", "detect", "library", "notify", "drive", "progress", "recovery", "tmdb", "tracks", "tv",
-           "run", "setup", "selftest", "diagnostics", "app", "coverage", "history", "mediaservers", "maintenance", "archive", "updates", "upgrade", "mqtt", "homeassistant", "serve", "cli")
+           "run", "setup", "selftest", "diagnostics", "app", "coverage", "history", "mediaservers", "maintenance", "archive", "updates", "upgrade", "mqtt", "homeassistant", "serve", "addon", "cli")
 
-def load(config_text, data_dir=None, platform="darwin", container=False):
+def load(config_text, data_dir=None, platform="darwin", container=False, addon=False):
     """Returns (package, data_dir). Every module is re-imported, so settings are read from this config.ini.
     container: behave as in the Docker image (Linux only). Always set, so tests run the same inside the image."""
     data_dir = data_dir or tempfile.mkdtemp()
     with open(os.path.join(data_dir, "config.ini"), "w") as f: f.write(config_text)
     os.environ["DISC_AUTORIP_HOME"] = data_dir
     os.environ["DISC_AUTORIP_PLATFORM"] = platform
-    os.environ["DISC_AUTORIP_CONTAINER"] = "1" if container else "0"
+    os.environ["DISC_AUTORIP_CONTAINER"] = "1" if container or addon else "0"
+    os.environ["DISC_AUTORIP_ADDON"] = "1" if addon else "0"
     for k in [k for k in sys.modules if k == "disc_autorip" or k.startswith("disc_autorip.")]:
         del sys.modules[k]
     pkg = importlib.import_module("disc_autorip")

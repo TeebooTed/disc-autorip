@@ -8,9 +8,9 @@ The container does what the background job does on a Mac: it looks for a disc ev
 also serves the settings screen on port 8765, behind a password.
 
 > **Home Assistant OS** (Home Assistant Green, Yellow, or the OS on a Pi or VM) doesn't let you run your own
-> containers, only add-ons. A disc-autorip add-on built on this image is planned. Until then, run the container on
-> another machine and connect it to Home Assistant over MQTT. That way also has advantages: the drive can sit next
-> to your other media hardware, and a long rip doesn't slow Home Assistant down.
+> containers, only add-ons: use the [Disc Autorip add-on](../packaging/home-assistant/addon/DOCS.md), which is
+> this image run by Home Assistant. Or run the container on another machine and connect it to Home Assistant over
+> MQTT: the drive can then sit next to your other media hardware, and a long rip doesn't slow Home Assistant down.
 > **Home Assistant Container** and **Supervised** installs run Docker, so the container can go on the same
 > machine.
 
@@ -62,8 +62,8 @@ docker logs disc-autorip 2>&1 | grep 'settings password'
 
 Open `http://<that machine>:8765/` and sign in with that password. It is saved in `secrets/ui-password` in the
 data volume, so it stays the same when the container is replaced. To choose your own, set
-`DISC_AUTORIP_UI_PASSWORD`. The checklist at the top should show everything ready (tier 3 shows as unavailable
-unless you set up FUSE, below). Then put a disc in.
+`DISC_AUTORIP_UI_PASSWORD`. The checklist at the top should show everything ready (disc-image mounting shows a
+warning unless you set up FUSE, below; tier 3 still works without it). Then put a disc in.
 
 The first start writes a `config.ini` that rips into `/library`: movies into `Movies/`, TV into `TV Shows/`, discs
 it isn't sure about into `_autorip-review/`. Everything else is set in the settings screen, as on a Mac.
@@ -103,12 +103,15 @@ container, use the folder option.
 
 Follow [home-assistant.md](home-assistant.md): it works the same from the container. In step 2, the broker's
 address is your Home Assistant's address (with the Mosquitto add-on), as seen from the machine running the
-container. Phone
-notifications go through Home Assistant, which is what the container uses instead of Mac notifications.
+container. Phone notifications go through Home Assistant, which is what the container uses instead of Mac
+notifications.
 
 ## Recovery tier 3 (disc images)
 
-Tier 3 images a damaged disc with ddrescue and mounts the image to read it, which needs FUSE in the container:
+Tier 3 images a damaged disc with ddrescue, then rips from the image. In a plain container, MakeMKV reads the image
+as an ISO file. That works for DVDs, and for Blu-rays whose keys MakeMKV already knows (usually the case, since it
+has just read the disc in the drive). To also mount Blu-ray images, with the key data saved from the drive beside
+them, the container needs FUSE:
 
 ```yaml
     devices:
@@ -117,8 +120,8 @@ Tier 3 images a damaged disc with ddrescue and mounts the image to read it, whic
     security_opt: ["apparmor:unconfined"]   # Ubuntu and Debian hosts with AppArmor
 ```
 
-`SYS_ADMIN` lets the container mount filesystems, which widens what a compromised container could do. Without it,
-tier 3 is skipped: tiers 1, 2 and 4 still run, and the checklist says tier 3 is unavailable.
+`SYS_ADMIN` lets the container mount filesystems, which widens what a compromised container could do, so it is
+off unless you add it. Without it, the checklist says tier 3 reads the image as an ISO file.
 
 ## Updating
 

@@ -19,7 +19,10 @@ Disc Autorip can show up in Home Assistant as a device, through MQTT. Once it's 
 Notifications can go to your phone with buttons (Upgrade, Keep library copy, Rip again), and tapping one answers
 Disc Autorip. That part is a blueprint, below.
 
-If the Mac is off or Disc Autorip stops, every entity shows as unavailable within a minute or two.
+If the computer running it is off or Disc Autorip stops, every entity shows as unavailable within a minute or two.
+
+> **Using the Disc Autorip add-on?** Install the Mosquitto broker (step 1) and Disc Autorip connects to it by
+> itself: skip step 2. Steps 3 onwards are the same.
 
 ## 1. An MQTT broker in Home Assistant
 

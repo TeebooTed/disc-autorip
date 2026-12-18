@@ -75,11 +75,13 @@ def check_items():
             add("drive_read", "Direct drive access (tier 3)", os.access(dev, os.R_OK), dev,
                 host.raw_access_fix(dev), needed=recovery.rcb("tier3", True))
         if host.CONTAINER:
-            if recovery.rcb("tier3", True):
+            from . import addon
+            if recovery.rcb("tier3", True) and not addon.ADDON:     # nothing an add-on user could change
                 fuse = os.path.exists("/dev/fuse")
                 optional("fuse", "Disc-image mounting (/dev/fuse)", fuse, "/dev/fuse",
-                         "Recovery tier 3 reads its disc image through FUSE. Give the container /dev/fuse and the "
-                         "SYS_ADMIN capability (see docs/docker.md), or tier 3 is skipped.", "", "")
+                         "Without it, recovery tier 3 has MakeMKV read the disc image as an ISO file: fine for "
+                         "DVDs, and for Blu-rays whose keys MakeMKV knows. To mount Blu-ray images too, give the "
+                         "container /dev/fuse and the SYS_ADMIN capability (see docs/docker.md).", "", "")
         else:
             add("secret_tool", "Keyring tool (secret-tool)", bool(shutil.which("secret-tool")), "",
                 "Saves passwords and tokens in your desktop keyring.", "secret-tool",
