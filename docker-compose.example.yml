@@ -1,0 +1,31 @@
+# disc-autorip with Docker Compose. Copy this to docker-compose.yml, change the marked lines, then:
+#   docker compose up -d
+#   docker compose logs disc-autorip      # the settings password is in the first lines
+# and open http://<this machine>:8765/. See docs/docker.md.
+services:
+  disc-autorip:
+    image: ghcr.io/teebooted/disc-autorip:latest
+    container_name: disc-autorip
+    restart: unless-stopped
+    devices:
+      - /dev/sr0:/dev/sr0          # CHANGE: your drive. `lsscsi -g` lists it as /dev/srN with its /dev/sgN
+      - /dev/sg1:/dev/sg1          # CHANGE: the same drive's /dev/sgN (MakeMKV talks to the drive through it)
+      # Recovery tier 3 (disc image) mounts the image with FUSE. To use it, also uncomment these:
+      # - /dev/fuse:/dev/fuse
+    # cap_add: [SYS_ADMIN]
+    # security_opt: ["apparmor:unconfined"]
+    environment:
+      PUID: "1000"                 # CHANGE: the user and group that should own the ripped files
+      PGID: "1000"
+      TZ: "Etc/UTC"                # CHANGE: your time zone, e.g. Europe/Berlin (quiet hours use it)
+      MAKEMKV_KEY: "${MAKEMKV_KEY}"                 # put MAKEMKV_KEY=... in a .env file next to this one
+      # DISC_AUTORIP_UI_PASSWORD: "${DISC_AUTORIP_UI_PASSWORD}"   # otherwise one is made up on first start
+    ports:
+      - "8765:8765"                # the settings screen
+    volumes:
+      - disc-autorip-data:/data    # settings, state, logs, secrets, and rips in progress
+      - /path/to/library:/library  # CHANGE: where Movies/ and TV Shows/ go (a local disk or a mounted NAS share)
+    stop_grace_period: 30s         # lets a stopped rip close its files
+
+volumes:
+  disc-autorip-data:

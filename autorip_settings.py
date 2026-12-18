@@ -6,6 +6,10 @@
 It listens on 127.0.0.1 only, on a random port, and every API call must carry a per-session token that is only
 in the page it serves, so other websites open in your browser can't change your settings.
 
+In the Docker image it runs with --listen 0.0.0.0:8765 instead (remote mode): the page is behind a password
+(DISC_AUTORIP_UI_PASSWORD, or one made up on first start and saved in DATA/secrets/ui-password), signing in sets
+an HttpOnly, SameSite=Strict session cookie, and every API call needs that cookie as well as the token.
+
 What it edits:
   config.ini        all settings; comments and unknown keys are kept (values are replaced line by line)
   overrides.tsv     disc names ("this disc is Show X, Season Y, starting at episode Z")
@@ -676,14 +680,88 @@ def state_payload():
     return {"values": agent_cfg, "schema": SCHEMA, "checks": checks(), "busy": busy(), "log": tail_log(),
             "progress": read_progress(), "drive": drive_status(), "needs": needs_recovery_discs(),
             "questions": upgrade_lists()[0], "kept": upgrade_lists()[1], "discs": recent_discs(), "overrides": read_overrides(), "counters": counters(), "here": HERE, "data": DATA,
-            "home": DATA, "config_exists": os.path.exists(CONFIG), "platform": host.PLATFORM}
+            "home": DATA, "config_exists": os.path.exists(CONFIG), "platform": host.PLATFORM,
+            "remote": REMOTE["on"], "container": host.CONTAINER}
+
+# ---------------------------------------------------------------- remote mode (Docker): password and sessions
+REMOTE = {"on": False, "password": "", "sessions": {}, "fails": {}}
+SESSION_DAYS = 30
+COOKIE = "dar_session"
+LOGIN_PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>disc-autorip</title><style>body{font:16px system-ui,sans-serif;max-width:22em;margin:12vh auto;padding:0 1em}
+input,button{font:inherit;padding:.5em;width:100%;box-sizing:border-box;margin:.3em 0}.e{color:#b00}</style></head>
+<body><h1>disc-autorip</h1><form method="post" action="login"><label>Password
+<input type="password" name="password" autofocus autocomplete="current-password"></label>
+<button>Sign in</button></form><p class="e">__ERR__</p>
+<p><small>The password is in the container's first log lines, and in secrets/ui-password in its data
+folder. Set your own with DISC_AUTORIP_UI_PASSWORD.</small></p></body></html>"""
+
+def ui_password():
+    """The remote password: DISC_AUTORIP_UI_PASSWORD, else the saved one, else a new one (saved, and printed once)."""
+    pw = os.environ.get("DISC_AUTORIP_UI_PASSWORD", "")
+    if pw: return pw
+    pw = host.secret_get("ui-password")
+    if pw: return pw
+    pw = secrets.token_urlsafe(12)
+    ok, msg = host.secret_set("ui-password", pw)
+    print(f"disc-autorip settings password: {pw}" + ("  (saved in secrets/ui-password in the data folder)" if ok
+          else f"  (couldn't save it: {msg}; a new one is made at the next start)"), flush=True)
+    return pw
+
+def new_session():
+    sid = secrets.token_urlsafe(32)
+    now = time.time()
+    REMOTE["sessions"] = {k: v for k, v in REMOTE["sessions"].items() if v > now}
+    REMOTE["sessions"][sid] = now + SESSION_DAYS * 86400
+    return sid
+
+def login_wait(ip):
+    """Seconds this address must wait before trying again: 5 free tries, then doubling from 2 s up to 5 minutes."""
+    n, last = REMOTE["fails"].get(ip, (0, 0))
+    if n < 5: return 0
+    return max(0, last + min(300, 2 ** (n - 4)) - time.time())
 
 class Handler(http.server.BaseHTTPRequestHandler):
     server_version = "disc-autorip-settings"
 
     def log_message(self, *a): pass
 
+    def _session_ok(self):
+        from http.cookies import SimpleCookie
+        try: c = SimpleCookie(self.headers.get("Cookie") or "")
+        except Exception: return False
+        sid = c[COOKIE].value if COOKIE in c else ""
+        exp = REMOTE["sessions"].get(sid) if sid else None
+        return bool(exp and exp > time.time())
+
+    def _login(self):
+        from urllib.parse import parse_qs
+        ip = self.client_address[0]
+        wait = login_wait(ip)
+        if wait > 0:
+            return self._page(429, LOGIN_PAGE.replace("__ERR__", f"Too many wrong passwords. Try again in {int(wait) + 1} s."))
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            pw = (parse_qs(self.rfile.read(min(n, 4096)).decode("utf-8", "replace")).get("password") or [""])[0]
+        except Exception:
+            pw = ""
+        if not (pw and secrets.compare_digest(pw.encode(), REMOTE["password"].encode())):
+            n, _ = REMOTE["fails"].get(ip, (0, 0)); REMOTE["fails"][ip] = (n + 1, time.time())
+            return self._page(403, LOGIN_PAGE.replace("__ERR__", "Wrong password."))
+        REMOTE["fails"].pop(ip, None)
+        self.send_response(303)
+        self.send_header("Location", "./")
+        self.send_header("Set-Cookie", f"{COOKIE}={new_session()}; HttpOnly; SameSite=Strict; Path=/; "
+                                       f"Max-Age={SESSION_DAYS * 86400}")
+        self.send_header("Content-Length", "0"); self.end_headers()
+
+    def _page(self, code, html):
+        return self._send(code, html.encode(), "text/html; charset=utf-8")
+
     def _host_ok(self):
+        # Remote mode: any Host name. A page on another site can't read ours or send our cookie (SameSite=Strict
+        # keeps it off cross-site requests, and a DNS-rebound name has no cookie), so the session and token do the work.
+        if REMOTE["on"]: return True
         host = (self.headers.get("Host") or "").lower()
         port = self.server.server_address[1]
         return host in (f"127.0.0.1:{port}", f"localhost:{port}")
@@ -701,11 +779,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers(); self.wfile.write(data)
 
     def _authed(self):
+        if REMOTE["on"] and not self._session_ok(): return False
         return self._host_ok() and secrets.compare_digest(self.headers.get("X-Token", ""), TOKEN)
 
     def do_GET(self):
         if not self._host_ok(): return self._send(403, {"error": "bad host"})
         u = urlparse(self.path)
+        if REMOTE["on"] and u.path in ("/", "/login") and not self._session_ok():
+            return self._page(200, LOGIN_PAGE.replace("__ERR__", ""))
         if u.path == "/":
             with open(UI, encoding="utf-8") as f: html = f.read().replace("__TOKEN__", TOKEN)
             return self._send(200, html.encode(), "text/html; charset=utf-8")
@@ -733,6 +814,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self._send(404, {"error": "not found"})
 
     def do_POST(self):
+        if REMOTE["on"] and urlparse(self.path).path == "/login": return self._login()
         if not self._authed(): return self._send(403, {"error": "forbidden"})
         try:
             n = int(self.headers.get("Content-Length") or 0)
@@ -864,6 +946,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if name == "check":
                 return self._send(200, {"checks": checks()})
             if name == "quit":
+                if REMOTE["on"]: return self._send(200, {"ok": True})      # the container keeps the screen running
                 self._send(200, {"ok": True})
                 threading.Thread(target=self.server.shutdown, daemon=True).start(); return
             return self._send(404, {"error": "unknown action"})
@@ -935,7 +1018,19 @@ def main(argv=None):
     ap.add_argument("--no-browser", action="store_true", help="print the address instead of opening a browser")
     ap.add_argument("--exit-with-parent", action="store_true",
                     help="stop when the program that started this one exits (used by disc-autorip.app)")
+    ap.add_argument("--listen", metavar="HOST:PORT",
+                    help="remote mode (the Docker image): listen here, behind a password, e.g. 0.0.0.0:8765")
     a = ap.parse_args(argv if argv is not None else [x for x in sys.argv[1:] if x != "--settings"])
+    if a.listen:
+        h, _, p = a.listen.rpartition(":")
+        if not p.isdigit(): ap.error("--listen needs HOST:PORT")
+        REMOTE.update(on=True, password=ui_password())
+        srv = Server((h.strip("[]") or "0.0.0.0", int(p)), Handler)
+        print(f"disc-autorip settings: listening on {a.listen} (sign in with the settings password)", flush=True)
+        try: srv.serve_forever()
+        except KeyboardInterrupt: pass
+        srv.server_close()
+        return 0
     srv = Server(("127.0.0.1", a.port), Handler)
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
     print(f"disc-autorip settings: {url}  (Ctrl-C or the Close button to stop)", flush=True)

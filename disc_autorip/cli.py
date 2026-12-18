@@ -49,6 +49,8 @@ def main():
     ap.add_argument("--replace-label", default="", help="with --install-agent: the job's previous label, to remove")
     ap.add_argument("--set", nargs="+", metavar="SECTION.KEY=VALUE", help="change settings, e.g. --set general.enabled=false")
     ap.add_argument("--settings", action="store_true", help="open the settings screen in your browser")
+    ap.add_argument("--serve", action="store_true",
+                    help="Docker image: run the background job and the settings screen (port 8765) in the foreground")
     ap.add_argument("--setup-recovery", action="store_true",
                     help="back up MakeMKV settings.conf and set io_ErrorRetryCount (Tier 1)")
     ap.add_argument("--live-once", action="store_true",
@@ -88,6 +90,8 @@ def main():
     if a.get_mode:
         print(recovery.recovery_mode()); sys.exit(0)
     if a.trigger: sys.exit(run.run_trigger_and_clear())
+    if a.serve:
+        from . import serve; sys.exit(serve.main())
     if a.check: sys.exit(setup.run_check(a.json))
     if a.eject: sys.exit(drive.manual_eject())
     if a.selftest: sys.exit(selftest.selftest(send_notification=not a.no_notify, as_json=a.json))

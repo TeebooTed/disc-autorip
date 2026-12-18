@@ -369,9 +369,26 @@ python3 autorip.py --eject             # refuses while a rip is running
 
 **Build app says the macOS SDK wasn't found.** The app is compiled with the SDK that `xcrun --show-sdk-path` reports (or `$SDKROOT`, if set). With only the Command Line Tools installed and no Xcode, that comes from `/Library/Developer/CommandLineTools`. If nothing is reported, reinstall the tools with `xcode-select --install`, or run `sudo xcode-select --reset` if they're already there, then build again. Older versions ran `swiftc` without the SDK and failed with "unable to load standard library".
 
+## Docker
+
+A Docker image runs disc-autorip on a home server, a NAS or a Raspberry Pi with a drive plugged in, for Intel/AMD
+and ARM. It has MakeMKV and every helper inside, runs the background job itself, and serves the settings screen on
+port 8765 behind a password. You give it the drive, your MakeMKV key and a library folder:
+
+```sh
+docker run -d --name disc-autorip --restart unless-stopped --device /dev/sr0 --device /dev/sg1 \
+  -e PUID=1000 -e PGID=1000 -e MAKEMKV_KEY=... -v disc-autorip-data:/data -v /path/to/library:/library \
+  -p 8765:8765 ghcr.io/teebooted/disc-autorip:latest
+```
+
+[docs/docker.md](docs/docker.md) covers finding the drive, Compose, a library on a NAS, Home Assistant and
+recovery tier 3. Home Assistant OS (Green, Yellow) runs only add-ons; an add-on built on this image is planned.
+
 ## Releasing
 
 Push a tag like `v1.2.0`. The `release` workflow runs the tests, then builds the app for Apple silicon and Intel with `packaging/macos/build.sh`, signs it with your Developer ID, notarizes and staples it, and attaches the `.dmg` files to the GitHub release. It needs these repository secrets: `MACOS_CERT_P12` (base64 of your Developer ID Application certificate as .p12), `MACOS_CERT_PASSWORD`, and an App Store Connect API key as `NOTARY_KEY_P8` (base64 of the .p8), `NOTARY_KEY_ID` and `NOTARY_ISSUER_ID`. To build on your own Mac: `SIGN_IDENTITY="Developer ID Application: …" NOTARY_PROFILE=… packaging/macos/build.sh 1.2.0 arm64`. Without `SIGN_IDENTITY` the build is only ad-hoc signed. macOS ties privacy permissions to that exact build, so run **Check permissions** again after every ad-hoc rebuild.
+
+The same tag runs the `docker` workflow, which publishes the image for amd64 and arm64 to `ghcr.io/<owner>/disc-autorip` with the version's tags and `latest`. It needs no secrets. After the first one, make the package public in its GitHub package settings.
 
 ## Reporting a bug
 

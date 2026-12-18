@@ -1,0 +1,104 @@
+# The Docker image (docs/docker.md). On every push: build it, run the unit tests inside it, and smoke-test it.
+# On a tag like v1.2.0: publish it for amd64 and arm64 to ghcr.io/<owner>/disc-autorip (:1.2.0, :1.2, :latest).
+# Each architecture builds on its own native runner (MakeMKV is compiled; under emulation that takes far longer).
+name: docker
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux/amd64, runner: ubuntu-24.04 }
+          - { platform: linux/arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Image name (ghcr.io wants it in lower case)
+        run: echo "IMAGE=ghcr.io/${OWNER,,}/disc-autorip" >> "$GITHUB_ENV"
+        env: { OWNER: "${{ github.repository_owner }}" }
+      - uses: docker/setup-buildx-action@v3
+      - name: Unit tests inside the image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: test
+          platforms: ${{ matrix.platform }}
+          cache-from: type=gha,scope=${{ matrix.platform }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.platform }}
+      - name: Build the image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: disc-autorip:ci
+          cache-from: type=gha,scope=${{ matrix.platform }}
+      - name: Smoke test
+        run: packaging/docker/smoke-test.sh disc-autorip:ci
+      - name: Log in to ghcr.io
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Push by digest
+        if: startsWith(github.ref, 'refs/tags/v')
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.platform }}
+      - name: Keep the digest
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: digest-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/digests/*
+          retention-days: 1
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { path: digests, pattern: digest-*, merge-multiple: true }
+      - name: Image name (ghcr.io wants it in lower case)
+        run: echo "IMAGE=ghcr.io/${OWNER,,}/disc-autorip" >> "$GITHUB_ENV"
+        env: { OWNER: "${{ github.repository_owner }}" }
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: One image for both architectures
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          tags="-t $IMAGE:$v"
+          case "$v" in *-*) ;; *) tags="$tags -t $IMAGE:${v%.*} -t $IMAGE:latest" ;; esac   # not for pre-releases
+          docker buildx imagetools create $tags $(for d in digests/*; do printf '%s@sha256:%s ' "$IMAGE" "$(basename "$d")"; done)
+          docker buildx imagetools inspect "$IMAGE:$v"

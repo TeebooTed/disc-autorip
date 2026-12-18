@@ -64,6 +64,8 @@ def mount_nas():
     if lib_mode() == "folder":
         # A local or external folder: nothing to mount, it only has to be there (an unplugged drive is "down").
         root = lib_root()
+        if root and os.path.isdir(root) and host.CONTAINER and not host.on_a_mount(root):
+            config.log(f"library folder {root} isn't mounted into the container; keeping rips in staging"); return False
         if root and os.path.isdir(root): return True
         config.log(f"library folder not available: {root or '(not set)'}"); return False
     if not share or not user:

@@ -636,7 +636,8 @@ let S = null, orig = {}, vals = {}, selectedDisc = null;
 async function api(path, body) {
   const opt = { headers: { "X-Token": TOKEN } };
   if (body !== undefined) { opt.method = "POST"; opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
-  const r = await fetch(path, opt);
+  const r = await fetch(path.replace(/^\//, ""), opt);     // relative: works behind a proxy that adds a path prefix
+  if (r.status === 403 && S && S.remote) { location.reload(); return new Promise(() => {}); }   // signed out: show the sign-in page
   let data = {}; try { data = await r.json(); } catch (e) {}
   if (!r.ok && !data.errors) throw new Error(data.error || data.message || `Request failed (${r.status})`);
   return Object.assign(data, { _status: r.status });
@@ -784,8 +785,9 @@ function renderChecks() {
     if (it.id === "ffmpeg" && it.status === "warn") acts.appendChild(btn("Open the tools folder", () => action("open_tools_folder")));
     if (it.id === "makemkv" && it.status !== "ok") { const a = document.createElement("a"); a.className = "btn"; a.href = "https://www.makemkv.com/download/"; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Download MakeMKV"; acts.appendChild(a); }
     if (it.id === "hold_disc" && it.status === "missing") acts.appendChild(btn("Build helper", () => action("build_hold")));
-    if (it.id === "agent") acts.appendChild(btn(it.status === "ok" ? "Reinstall" : "Install background job", () => action("install_agent")));
-    if (it.id === "agent" && it.status === "ok") acts.appendChild(btn("Remove", () => confirm("Stop ripping discs automatically and remove the background job?") && action("uninstall_agent")));
+    if (it.id === "agent" && S.container) { /* the container runs the background job */ }
+    else if (it.id === "agent") acts.appendChild(btn(it.status === "ok" ? "Reinstall" : "Install background job", () => action("install_agent")));
+    if (it.id === "agent" && it.status === "ok" && !S.container) acts.appendChild(btn("Remove", () => confirm("Stop ripping discs automatically and remove the background job?") && action("uninstall_agent")));
     if (it.id === "nas_password" && it.status !== "ok") acts.appendChild(btn("Enter password", () => { $("#nas-pw").focus(); }));
     if (it.id === "ha_token" && it.status !== "ok") acts.appendChild(btn("Enter token", () => { $("#ha-token").focus(); }));
     if (it.id === "app" && it.status !== "ok") acts.appendChild(btn(it.status === "off" ? "Build app" : "Rebuild app", async () => {
@@ -871,7 +873,7 @@ $("#diag").addEventListener("click", async () => {
   try {
     const r = await api("/api/action", { name: "diagnostics" });
     if (r.error) throw new Error(r.error);
-    const res = await fetch(`/api/download/${r.name}`, { headers: { "X-Token": TOKEN } });
+    const res = await fetch(`api/download/${r.name}`, { headers: { "X-Token": TOKEN } });
     if (!res.ok) throw new Error("Couldn't download the file.");
     const url = URL.createObjectURL(await res.blob());
     const a = document.createElement("a"); a.href = url; a.download = r.name; document.body.appendChild(a); a.click(); a.remove();
@@ -1259,6 +1261,7 @@ function adaptPlatform(p) {
 }
 function load(state) {
   adaptPlatform(state.platform || "darwin");
+  if (state.remote) $("#close").hidden = true;          // the container keeps this screen running
   S = state; orig = { ...state.values }; vals = { ...state.values };
   fill(); renderChecks(); renderDiscs(); renderSaved(); renderLog(); renderNow(); tmdbUI(); loadHistory(); renderNeeds(); renderAsk();
 }

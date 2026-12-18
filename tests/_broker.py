@@ -2,7 +2,11 @@
 
 start() waits for it to answer a real MQTT connection (not just a TCP connect) and raises unittest.SkipTest, with
 Mosquitto's own log, when it isn't installed or won't start, so a CI run says why instead of failing later with
-"connection refused"."""
+"connection refused".
+
+Ubuntu's mosquitto package ships an AppArmor profile for /usr/sbin/mosquitto that only lets it read its config
+from /etc/mosquitto, so on a GitHub runner it can't open ours ("Unable to open config file"). Profiles attach by
+path, so then a copy of the program in our own folder is started instead."""
 import os, shutil, socket, subprocess, tempfile, time, unittest
 
 MOSQUITTO = shutil.which("mosquitto") or next((p for p in ("/usr/sbin/mosquitto", "/opt/homebrew/sbin/mosquitto",
@@ -19,6 +23,8 @@ class Broker:
         """users: {name: password} for a broker that refuses anonymous clients; None allows them."""
         if not MOSQUITTO: raise unittest.SkipTest("mosquitto is not installed")
         self.dir = tempfile.mkdtemp(); self.proc = None
+        os.chmod(self.dir, 0o755)                                 # readable if mosquitto runs as another user
+        self.exe = MOSQUITTO
         self.log_path = os.path.join(self.dir, "mosquitto.log")
         try:
             lines = ["persistence false", "log_dest stderr"]
@@ -37,10 +43,14 @@ class Broker:
                 self.port = free_port()
                 conf = os.path.join(self.dir, "m.conf")
                 with open(conf, "w") as f: f.write("\n".join([f"listener {self.port} 127.0.0.1"] + lines) + "\n")
+                os.chmod(conf, 0o644)
                 with open(self.log_path, "a") as log:
-                    self.proc = subprocess.Popen([MOSQUITTO, "-c", conf], stdout=log, stderr=log)
+                    self.proc = subprocess.Popen([self.exe, "-c", conf], stdout=log, stderr=log)
                 if self._ready(wait, users): return
                 self._stop()
+                if "Unable to open config file" in self.log() and self.exe == MOSQUITTO:
+                    self.exe = os.path.join(self.dir, "mosquitto")     # outside the AppArmor profile's path
+                    shutil.copy2(MOSQUITTO, self.exe)
             raise unittest.SkipTest("mosquitto didn't start: " + self.log()[-600:])
         except BaseException:
             self.close(); raise

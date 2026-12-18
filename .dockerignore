@@ -1,0 +1,14 @@
+# Only what the image needs (see the COPY lines in Dockerfile)
+*
+!autorip.py
+!autorip_settings.py
+!config.example.ini
+!overrides.example.tsv
+!LICENSE
+!disc_autorip/
+!ui/
+!tests/
+!packaging/docker/
+!packaging/macos/
+**/__pycache__
+**/*.pyc

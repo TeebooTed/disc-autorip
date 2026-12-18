@@ -1,0 +1,4 @@
+#!/bin/sh
+# disc-autorip in the Docker image. Also what the background job, the settings screen and the Home Assistant
+# bridge run (DISC_AUTORIP_LAUNCHER), so they all use the same Python and code.
+exec python3 /app/autorip.py "$@"

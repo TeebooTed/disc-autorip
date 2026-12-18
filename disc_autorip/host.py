@@ -8,6 +8,9 @@ from . import config
 PLATFORM = (os.environ.get("DISC_AUTORIP_PLATFORM") or ("darwin" if sys.platform == "darwin" else "linux")).lower()
 LINUX = PLATFORM == "linux"
 MAC = not LINUX
+# Inside the Docker image (DISC_AUTORIP_CONTAINER=1): no keyring, no systemd, no desktop. `autorip --serve` runs
+# the background job, the settings screen and the Home Assistant bridge; secrets live in files.
+CONTAINER = LINUX and os.environ.get("DISC_AUTORIP_CONTAINER", "") == "1"
 
 def _read(p):
     with open(p) as f: return f.read()
@@ -77,14 +80,20 @@ def mounts_of(dev):
         pass
     return out
 
+DVD_MAX_BYTES = 8_547_991_552          # a dual-layer DVD; anything bigger is a Blu-ray
+
 def is_bluray(dev=None):
-    """True for a Blu-ray. udev's cdrom_id sets ID_CDROM_MEDIA_BD for one."""
+    """True for a Blu-ray. udev's cdrom_id sets ID_CDROM_MEDIA_BD for one. In a container udev has no record of the
+    drive, so a disc bigger than a dual-layer DVD counts as a Blu-ray (a nearly empty BD-25 can be missed, which
+    only means tier 3 doesn't save its discatt.dat)."""
+    dev = dev or device()
     try:
-        out = subprocess.run(["udevadm", "info", "--query=property", "--name", dev or device()],
+        out = subprocess.run(["udevadm", "info", "--query=property", "--name", dev],
                              capture_output=True, text=True, timeout=10).stdout
-        return "ID_CDROM_MEDIA_BD=1" in out
+        if "ID_CDROM_MEDIA" in out: return "ID_CDROM_MEDIA_BD=1" in out
     except (OSError, subprocess.TimeoutExpired):
-        return False
+        pass
+    return disc_size_bytes(dev) > DVD_MAX_BYTES
 
 def eject(dev=None):
     """Unmount the disc (if the desktop mounted it) and open the tray. True when the drive is empty afterwards."""
@@ -100,8 +109,20 @@ def eject(dev=None):
     time.sleep(1)
     return drive_status() != "disc"
 
+def on_a_mount(path):
+    """In a container: path is on something mounted into it (a bind mount or volume), not the container's own
+    layer, which is thrown away when the container is replaced."""
+    p = os.path.realpath(path)
+    while p != "/":
+        if os.path.ismount(p): return True
+        p = os.path.dirname(p)
+    return False
+
 def raw_access_fix(dev):
     """What to tell someone whose user can't read the drive directly (needed only for recovery tier 3)."""
+    if CONTAINER:
+        return (f"The container can't read {dev}. Give it the drive with --device {dev} (compose: devices:). "
+                "With PUID set, the image adds the drive's group to that user by itself.")
     try:
         import grp
         group = grp.getgrgid(os.stat(dev).st_gid).gr_name
@@ -136,7 +157,9 @@ def unmount_image(handle):
         subprocess.run(["udisksctl", "unmount", "-b", what, "--no-user-interaction"], capture_output=True)
         subprocess.run(["udisksctl", "loop-delete", "-b", what, "--no-user-interaction"], capture_output=True)
     else:
-        subprocess.run(["fusermount", "-u", what], capture_output=True)
+        for tool in ("fusermount", "fusermount3"):          # FUSE 2 or 3, whichever is installed
+            if shutil.which(tool):
+                subprocess.run([tool, "-u", what], capture_output=True); break
 
 # ---------------- secrets: the desktop keyring through secret-tool (libsecret) ----------------
 def _attrs(service, account=None, server=None):
@@ -144,7 +167,39 @@ def _attrs(service, account=None, server=None):
     if account: a += ["account", account]
     return a
 
+# In the container there is no keyring: each secret is a file (mode 600) in DISC_AUTORIP_SECRETS (default: secrets/
+# in the data folder), named after its service, like secrets/ha-token. A Docker secret (/run/secrets/<name>) or an
+# environment variable DISC_AUTORIP_SECRET_<NAME> (HA_TOKEN for ha-token) is used when there's no file.
+def secrets_dir():
+    return os.environ.get("DISC_AUTORIP_SECRETS") or os.path.join(config.DATA, "secrets")
+
+def _secret_name(service, account=None, server=None):
+    raw = f"smb-{server}-{account or ''}" if server else (service or f"account-{account or ''}")
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", raw).strip("._") or "secret"
+
+def _file_secret_get(service, account=None, server=None):
+    name = _secret_name(service, account, server)
+    for p in (os.path.join(secrets_dir(), name), os.path.join("/run/secrets", name)):
+        try:
+            with open(p, encoding="utf-8") as f: return f.read().rstrip("\r\n")
+        except OSError:
+            continue
+    return os.environ.get("DISC_AUTORIP_SECRET_" + re.sub(r"[^A-Z0-9]+", "_", name.upper()), "")
+
+def _file_secret_set(service, value, account=None, server=None):
+    d = secrets_dir(); name = _secret_name(service, account, server)
+    try:
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        tmp = os.path.join(d, f".{name}.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f: f.write(value)
+        os.replace(tmp, os.path.join(d, name))
+    except OSError as e:
+        return False, f"couldn't save it in {d}: {e.strerror or e}"
+    return True, "saved"
+
 def secret_get(service, account=None, server=None):
+    if CONTAINER: return _file_secret_get(service, account, server)
     if not shutil.which("secret-tool"): return ""
     try:
         r = subprocess.run(["secret-tool", "lookup"] + _attrs(service, account, server),
@@ -155,6 +210,7 @@ def secret_get(service, account=None, server=None):
 
 def secret_set(service, value, account=None, server=None, label=None):
     """Save a secret in the keyring. The value goes in on stdin, never on the command line. Returns (ok, message)."""
+    if CONTAINER: return _file_secret_set(service, value, account, server)
     if not shutil.which("secret-tool"):
         return False, "secret-tool is not installed (sudo apt install libsecret-tools)"
     try:
@@ -168,6 +224,10 @@ def secret_set(service, value, account=None, server=None, label=None):
     return True, "saved"
 
 def secret_delete(service, account=None, server=None):
+    if CONTAINER:
+        try: os.remove(os.path.join(secrets_dir(), _secret_name(service, account, server)))
+        except OSError: pass
+        return
     if shutil.which("secret-tool"):
         subprocess.run(["secret-tool", "clear"] + _attrs(service, account, server), capture_output=True, timeout=30)
 

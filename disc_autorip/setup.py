@@ -43,7 +43,9 @@ def check_items():
     if os.access(config.MKV, os.X_OK) and not run._makemkv_key_set():
         items.append({"id": "makemkv_key", "label": "MakeMKV registration", "status": "warn", "brew": "",
                       "detail": "No key in MakeMKV's settings.",
-                      "fix": "Open MakeMKV and enter a key (Help, then Register). The free beta key works too."})
+                      "fix": ("Set MAKEMKV_KEY on the container to your key (or the free beta key), then restart it."
+                              if host.CONTAINER else
+                              "Open MakeMKV and enter a key (Help, then Register). The free beta key works too.")})
     # Optional tools: missing ones are a warning, not a blocker. Each says what is skipped without it.
     def optional(id_, label, ok, exe, what, brew, url, used=True):
         if ok: st, fix = "ok", ""
@@ -72,11 +74,18 @@ def check_items():
         if os.path.exists(dev):
             add("drive_read", "Direct drive access (tier 3)", os.access(dev, os.R_OK), dev,
                 host.raw_access_fix(dev), needed=recovery.rcb("tier3", True))
-        add("secret_tool", "Keyring tool (secret-tool)", bool(shutil.which("secret-tool")), "",
-            "Saves passwords and tokens in your desktop keyring.", "secret-tool",
-            needed=library.lib_mode() == "smb" or notify.ha_enabled() or tmdb.tmdb_enabled())
-        add("notify_send", "Desktop notifications (notify-send)", bool(shutil.which("notify-send")), "",
-            "", "notify-send", needed=config.cb("notify", "macos_notification", False))
+        if host.CONTAINER:
+            if recovery.rcb("tier3", True):
+                fuse = os.path.exists("/dev/fuse")
+                optional("fuse", "Disc-image mounting (/dev/fuse)", fuse, "/dev/fuse",
+                         "Recovery tier 3 reads its disc image through FUSE. Give the container /dev/fuse and the "
+                         "SYS_ADMIN capability (see docs/docker.md), or tier 3 is skipped.", "", "")
+        else:
+            add("secret_tool", "Keyring tool (secret-tool)", bool(shutil.which("secret-tool")), "",
+                "Saves passwords and tokens in your desktop keyring.", "secret-tool",
+                needed=library.lib_mode() == "smb" or notify.ha_enabled() or tmdb.tmdb_enabled())
+            add("notify_send", "Desktop notifications (notify-send)", bool(shutil.which("notify-send")), "",
+                "", "notify-send", needed=config.cb("notify", "macos_notification", False))
     has_clang = bool(shutil.which("clang"))
     built = os.access(drive.HOLD_BIN, os.X_OK) and not drive.hold_needs_build()
     if host.MAC: add("hold_disc", "hold_disc helper", built, drive.HOLD_BIN,
@@ -85,8 +94,15 @@ def check_items():
     mode = library.lib_mode()
     if mode == "folder":
         mp = library.lib_root()
-        add("library", "Library folder", bool(mp) and os.path.isdir(mp), mp or "(not set)",
-            "Pick a folder that exists (an external drive must be plugged in).")
+        if host.CONTAINER and (not mp or not os.path.isdir(mp) or not host.on_a_mount(mp)):
+            # Not mounted: rips would land inside the container and be lost when it's replaced.
+            items.append({"id": "library", "label": "Library folder", "status": "missing", "brew": "",
+                          "detail": mp or "(not set)",
+                          "fix": f"Mount your library into the container: -v /path/to/library:{mp or '/library'} "
+                                 "(compose: volumes:). Until it is, finished rips wait in the data folder's staging area."})
+        else:
+            add("library", "Library folder", bool(mp) and os.path.isdir(mp), mp or "(not set)",
+                "Pick a folder that exists (an external drive must be plugged in).")
     else:
         add("library", "NAS share", library.lib_configured() and bool(config.c("nas", "user")),
             f"smb://{config.c('nas','user')}@{config.c('nas','server')}/{config.c('nas','share')}", "Fill in server, share and user name.")
@@ -134,6 +150,12 @@ def check_items():
                       "fix": "" if built and notify.app_alive() else ("Built but not running: open Disc Autorip from Applications."
                              if built else "Optional. Shows progress in the menu bar and sends notifications as Disc Autorip.")})
     st = agent_status()
+    if host.CONTAINER:
+        items.append({"id": "agent", "label": "Background job", "brew": "", "detail": "autorip --serve",
+                      "status": "ok" if st["loaded"] else "missing",
+                      "fix": "" if st["loaded"] else "The container runs the background job: start it with "
+                             "`autorip --serve` (the image does this unless you replaced its command)."})
+        return items
     want = agent_program()[0]
     prog = st.get("program", "")
     if st["loaded"] and st.get("wrapper") == "run_autorip_launchd.sh":
@@ -293,6 +315,11 @@ def agent_plist():
     return os.path.expanduser(f"~/Library/LaunchAgents/{agent_label()}.plist")
 
 def agent_status():
+    if host.CONTAINER:
+        from . import serve
+        up = serve.running()
+        return {"label": agent_label(), "plist": serve.PID_FILE, "installed": True, "loaded": up,
+                "program": "autorip --serve", "wrapper": ""}
     if host.LINUX: return host.job_status(agent_label())
     p = agent_plist(); loaded = False
     try:
@@ -308,11 +335,15 @@ def agent_status():
     return {"label": agent_label(), "plist": p, "installed": os.path.exists(p), "loaded": loaded, "program": prog,
             "wrapper": wrapper}
 
+CONTAINER_JOB = ("In the Docker image the container itself runs the background job (autorip --serve): "
+                 "stop or start the container instead.")
+
 def install_agent(replace_label=""):
     """Write the background job for THIS install, then (re)load it. Returns (ok, message).
     replace_label: the job's previous label, when it was renamed. The old job is only removed once the new one is
     loaded; if loading fails, the old one is loaded again, so you are never left without a background job.
     The caller must hold the rip lock: unloading the job stops a running rip."""
+    if host.CONTAINER: return False, CONTAINER_JOB
     problem = app_location_problem()
     if problem: return False, problem
     logs = config.LOGS_DIR; os.makedirs(logs, exist_ok=True); os.makedirs(config.STATE_DIR, exist_ok=True)
@@ -395,10 +426,14 @@ def uninstall_relay(base=None):
 
 def kick_agent():
     """Start one run of the background job now (after settings change, or a requeue)."""
+    if host.CONTAINER:
+        from . import serve
+        return serve.kick()
     if host.LINUX: return host.kick_job(agent_label())
     subprocess.run(["launchctl", "kickstart", f"gui/{os.getuid()}/{agent_label()}"], capture_output=True, timeout=10)
 
 def uninstall_agent():
+    if host.CONTAINER: return False, CONTAINER_JOB
     if host.LINUX: return host.uninstall_job(agent_label())
     uninstall_relay()
     subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{agent_label()}"], capture_output=True)
