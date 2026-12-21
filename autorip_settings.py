@@ -298,6 +298,21 @@ def run_autorip(*args, timeout=120):
     except subprocess.TimeoutExpired:
         return 1, "timed out"
 
+def _clear_staged_summary(data):
+    """Human-readable Clear Staged Copies report from the --json payload."""
+    dry = data.get("dry_run")
+    removed = data.get("removed") or []
+    kept = data.get("kept") or []
+    freed = int(data.get("bytes_freed") or 0)
+    verb = "Would remove" if dry else "Removed"
+    lines = ["Clear staged copies (preview)" if dry else "Clear staged copies",
+             f"{verb} {len(removed)} file(s), {freed} bytes.",
+             f"Kept {len(kept)} file(s)."]
+    for item in kept[:12]:
+        lines.append(f"{os.path.basename(item.get('path') or '')}: {item.get('reason')}")
+    if len(kept) > 12: lines.append(f"…and {len(kept) - 12} more kept.")
+    return "\n".join(lines)
+
 def checks():
     rc, out = run_autorip("--check", "--json")
     try: return json.loads(out[out.index("{"):])
@@ -1031,6 +1046,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 rc, out = run_autorip("--eject", timeout=90)
                 return self._send(200 if rc == 0 else 422, {"ok": rc == 0, "message": out.splitlines()[-1] if out else "",
                                                              "drive": drive_status()})
+            if name in ("clear_staged_copies", "clear_staged_preview"):
+                if busy(): return self._send(409, {"ok": False, "error": BUSY_MSG, "message": BUSY_MSG})
+                args = ["--clear-staged-copies", "--json"]
+                if name == "clear_staged_preview": args.append("--dry-run")
+                rc, out = run_autorip(*args, timeout=3600)
+                if rc == 75: return self._send(409, {"ok": False, "error": BUSY_MSG, "message": BUSY_MSG})
+                try:
+                    data = json.loads(out[out.index("{"):])
+                except ValueError:
+                    return self._send(422, {"ok": False, "error": out[-400:] or "Couldn't clear staged copies.",
+                                            "message": out[-400:]})
+                summary = data.get("summary") or data.get("error") or _clear_staged_summary(data)
+                ok = bool(data.get("ok")) and rc == 0
+                return self._send(200 if ok else 422, {"ok": ok, "message": summary, "error": "" if ok else (data.get("error") or summary),
+                                                       "result": data})
             if name == "diagnostics":
                 rc, out = run_autorip("--diagnostics", timeout=180)
                 m = re.search(r"(disc-autorip-diagnostics-\d{8}-\d{6}\.zip)", out)

@@ -148,6 +148,10 @@ docker exec disc-autorip autorip --eject
 ```
 
 ```bash
+docker exec disc-autorip autorip --clear-staged-copies --dry-run
+```
+
+```bash
 docker exec disc-autorip autorip --set general.enabled=false
 ```
 

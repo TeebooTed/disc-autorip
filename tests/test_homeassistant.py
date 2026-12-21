@@ -64,6 +64,7 @@ class Discovery(Base):
         self.assertIn("homeassistant/switch/test_node/enabled/config", d)
         self.assertIn("homeassistant/select/test_node/recovery_mode/config", d)
         self.assertIn("homeassistant/button/test_node/eject/config", d)
+        self.assertIn("homeassistant/button/test_node/clear_staged_copies/config", d)
         self.assertIn("homeassistant/event/test_node/notification/config", d)
         ids = [c["unique_id"] for c in d.values()]
         self.assertEqual(len(ids), len(set(ids)))
@@ -166,6 +167,15 @@ class Commands(Base):
         with mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 1, "", "A rip is running.")):
             b.on_message("disc_autorip/test_node/set/eject", b"PRESS")
         self.assertEqual(c.last("disc_autorip/test_node/event/notification")["message"], "A rip is running.")
+
+    def test_clear_staged_copies_runs_the_safe_command(self):
+        b, c = self.bridge()
+        with mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, "Removed 1 file(s), 12 B.", "")) as run:
+            b.on_message("disc_autorip/test_node/set/clear_staged_copies", b"PRESS")
+        self.assertEqual(run.call_args[0][0][-1], "--clear-staged-copies")
+        with mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, "Would remove 1 file(s), 12 B.", "")) as run:
+            b.on_message("disc_autorip/test_node/set/clear_staged_copies", b"DRY")
+        self.assertEqual(run.call_args[0][0][-2:], ["--clear-staged-copies", "--dry-run"])
 
     def question(self):
         self.state({FP: {"result": "upgrade-question", "name": "Prisoner of Azkaban", "text": "Upgrade?",

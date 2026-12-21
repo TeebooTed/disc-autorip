@@ -15,7 +15,7 @@ Disc Autorip can show up in Home Assistant as a device, through MQTT. Once it's 
 | **Disc name** | Type the waiting disc's name, like `Cars (2006)`: saved for that disc (keeping a title you picked), and the disc is read again and ripped |
 | **Rip discs automatically**, **Practice mode** | Switches |
 | **Recovery mode** | `quick` or `full` |
-| **Eject**, **Upgrade**, **Keep library copy** | Buttons (Upgrade and Keep answer the open question) |
+| **Eject**, **Upgrade**, **Keep library copy**, **Clear staged copies** | Buttons (Upgrade and Keep answer the open question; Clear staged copies removes leftover staging files whose library copies are verified) |
 | **Disc finished** | An event for every finished disc: `ripped`, `partial`, `needs_attention`, `needs_recovery`, `deferred`, `skipped` or `failed` |
 | **Notification** | An event for every notification: `info`, `attention` or `question` |
 | **MakeMKV key** | `ok`, `expiring` (stops within a week; the `expires` attribute has the day), `expired`, `invalid`, `too_old`, `none` (no key) or `unknown` |
@@ -192,6 +192,7 @@ Everything the buttons do can be sent with `mqtt.publish` (with the default topi
 | `disc_autorip/<node>/set/practice` | `ON` or `OFF` |
 | `disc_autorip/<node>/set/mode` | `quick` or `full` |
 | `disc_autorip/<node>/set/eject` | anything |
+| `disc_autorip/<node>/set/clear_staged_copies` | anything to clear; `DRY` to preview without deleting |
 | `disc_autorip/<node>/set/upgrade`, `.../set/keep` | anything: answers the newest open question |
 | `disc_autorip/<node>/set/answer` | `{"id": "<disc id>", "choice": "upgrade"}` or `"keep"` |
 | `disc_autorip/<node>/set/requeue` | a disc id: rip it again next time it goes in |

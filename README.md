@@ -27,7 +27,7 @@ If a disc is scratched or damaged, it doesn't just give up. It works through up 
   3. A full disc image with GNU ddrescue, with the title ripped from the image.
   4. A salvage pass that ignores read errors and stitches the readable pieces together.
 - **Quick or full recovery**: one switch, in the menu bar or at the top of the settings screen. See [Quick and full recovery](#quick-and-full-recovery).
-- **Safe copies**: files are written as `.partial`, resumed after network hiccups, size- and content-checked, and only then renamed. Nothing in your library is overwritten or deleted. An upgrade you said yes to moves the old file aside, and it stays there until you delete it.
+- **Safe copies**: files are written as `.partial`, resumed after network hiccups, size- and content-checked, and only then renamed. Nothing in your library is overwritten or deleted. An upgrade you said yes to moves the old file aside, and it stays there until you delete it. Leftover staging copies can be cleared later with **Clear Staged Copies**, which deletes a staged file only when the library copy exists and matches by size and SHA-256.
 - **Locked screen**: a small helper keeps macOS from ejecting the disc while the screen is locked.
 - **Progress**: the settings screen shows what's being ripped, which recovery tier it's on, how far along it is and roughly how long is left, with an Eject button for when it's done.
 - **Dashboard**: a status page (**Dashboard**, at the top of the settings screen) with the rip in progress, discs waiting for you with their look-alike titles and a Rip button for each, upgrade questions, recent discs and history, and the main switches. It works on a phone too, and needs no internet connection.
@@ -314,6 +314,8 @@ python3 autorip.py --install-agent     # install or reinstall the background job
 python3 autorip.py --uninstall-agent   # remove it
 python3 autorip.py --build-hold        # build the hold_disc helper
 python3 autorip.py --eject             # eject the disc (not while ripping)
+python3 autorip.py --clear-staged-copies          # delete leftover staging copies whose library files are verified
+python3 autorip.py --clear-staged-copies --dry-run  # preview that cleanup; delete nothing
 python3 autorip.py --build-app         # build and open the menu-bar app
 python3 autorip.py --set general.enabled=false   # change a setting (same checks as the settings screen)
 python3 autorip.py --coverage          # seasons with missing episodes (--json for a list)
@@ -362,6 +364,7 @@ python3 autorip.py --eject             # refuses while a rip is running
 | `state/ha_spool/`, `state/ha_spool_failed/` | Home Assistant pushes waiting for the sender, and ones it couldn't deliver. |
 | `state/mqtt_status.json`, `state/ha_outbox/` | The Home Assistant bridge's connection status, and notifications waiting for it. |
 | `state/integrity.json`, `state/compress_queue.json` | Checksums and the compression queue for overnight upkeep. |
+| `staging/` | Rips in progress, leftover copies waiting to be cleared, and `staging/recovery/` disc images. |
 | `logs/` | Everything autorip decided and did, plus full MakeMKV and ddrescue output. |
 
 ## Troubleshooting
@@ -438,6 +441,7 @@ The ripper is the `disc_autorip` package, in roughly the order a disc goes throu
 | `recovery` | Ripping one title, and the four-tier recovery ladder |
 | `tracks`, `tmdb` | Language selection; episode lookup |
 | `library` | The library folder or share, hang protection, verified copies, review cleanup |
+| `staging` | Leftover staging copies, removed only after a verified size and SHA-256 match in the library |
 | `progress`, `notify` | Progress for the screen and app; notifications |
 | `history`, `coverage` | The rip history; missing-episode check |
 | `mediaservers` | Plex and Emby refreshes |

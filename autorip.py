@@ -8,6 +8,7 @@ Output goes to an SMB share or any folder, is verified, and you get a notificati
 
 Usage:
   autorip.py --settings           # open the settings screen (setup, recovery tiers, TV disc naming)
+  autorip.py --clear-staged-copies [--dry-run]  # leftover staging copies whose library files are verified
   autorip.py --trigger            # called by the background job (mount event / poll)
   autorip.py --check [--json]     # setup and dependency check, no disc needed
   autorip.py --install-agent | --uninstall-agent | --build-hold

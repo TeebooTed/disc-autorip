@@ -231,6 +231,9 @@ def entities(t, options=None):
         ("select", "recovery_mode", {"name": "Recovery mode", "state_topic": st, "value_template": v("mode"),
                                      "command_topic": t.set("mode"), "options": ["quick", "full"], "icon": "mdi:lifebuoy"}),
         ("button", "eject", {"name": "Eject", "command_topic": t.set("eject"), "payload_press": "PRESS", "icon": "mdi:eject"}),
+        ("button", "clear_staged_copies", {"name": "Clear staged copies", "command_topic": t.set("clear_staged_copies"),
+                                           "payload_press": "PRESS", "icon": "mdi:folder-remove-outline",
+                                           "entity_category": "config"}),
         ("button", "upgrade", {"name": "Upgrade", "command_topic": t.set("upgrade"), "payload_press": "PRESS",
                                "icon": "mdi:arrow-up-bold"}),
         ("button", "keep", {"name": "Keep library copy", "command_topic": t.set("keep"), "payload_press": "PRESS",
@@ -409,6 +412,16 @@ class Bridge:
             msg = (r.stdout or r.stderr).strip().splitlines()[-1:] or [""]
             config.log(f"Home Assistant: eject: {msg[0]}")
             if r.returncode != 0: self.notification_event("Disc not ejected", msg[0] or "Eject didn't work.", [], "", False)
+        elif what == "clear_staged_copies":
+            from . import setup
+            args = setup.launcher() + ["--clear-staged-copies"]
+            if text.upper() in ("DRY", "DRY-RUN", "PREVIEW"): args.append("--dry-run")
+            r = subprocess.run(args, capture_output=True, text=True, timeout=3600)
+            out = (r.stdout or r.stderr).strip()
+            msg = out.splitlines()[0] if out else ("Cleared staged copies." if r.returncode == 0 else "Clear staged copies didn't work.")
+            config.log(f"Home Assistant: clear staged copies: {msg}")
+            self.notification_event("Clear staged copies" if r.returncode == 0 else "Staged copies not cleared",
+                                    out or msg, [], "", False)
         elif what in ("upgrade", "keep"):
             q = self.open_questions()
             if not q: raise ValueError("no open upgrade question")
