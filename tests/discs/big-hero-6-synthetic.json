@@ -1,0 +1,326 @@
+{
+ "format": 1,
+ "version": "1.1.0",
+ "when": "2026-12-01T20:00:00",
+ "source": "Synthetic: rebuilt from the v0.16 Big Hero 6 breakdown, not read from the disc. Replace with a real report when one comes in.",
+ "fingerprint": "BIG_HERO_6|Big Hero 6|7|6123|0",
+ "label": "BIG_HERO_6",
+ "disc_name": "Big Hero 6",
+ "disc_type": "Blu-ray disc",
+ "label_says_tv": false,
+ "force_movie": false,
+ "settings": {
+  "general.min_length_sec": "2700",
+  "general.tv_episode_min_sec": "900",
+  "general.tv_episode_min_count": "3"
+ },
+ "picked": {
+  "kind": "tv",
+  "titles": [
+   6,
+   7,
+   8
+  ]
+ },
+ "result": "tv-review",
+ "titles": [
+  {
+   "id": 2,
+   "secs": 6120,
+   "bytes": 32212254720,
+   "chapters": 24,
+   "file": "00800.mpls",
+   "name": "Big Hero 6",
+   "seg_order": [
+    100,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    36,
+    37,
+    38,
+    39
+   ],
+   "audio_langs": [
+    "eng",
+    "fra",
+    "spa"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4"
+   }
+  },
+  {
+   "id": 3,
+   "secs": 6123,
+   "bytes": 32212254720,
+   "chapters": 24,
+   "file": "00801.mpls",
+   "name": "Big Hero 6",
+   "seg_order": [
+    101,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    36,
+    37,
+    38,
+    39
+   ],
+   "audio_langs": [
+    "eng",
+    "fra",
+    "spa"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4"
+   }
+  },
+  {
+   "id": 4,
+   "secs": 6126,
+   "bytes": 32212254720,
+   "chapters": 24,
+   "file": "00802.mpls",
+   "name": "Big Hero 6",
+   "seg_order": [
+    102,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    36,
+    37,
+    38,
+    39
+   ],
+   "audio_langs": [
+    "eng",
+    "fra",
+    "spa"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4"
+   }
+  },
+  {
+   "id": 5,
+   "secs": 6129,
+   "bytes": 32212254720,
+   "chapters": 24,
+   "file": "00803.mpls",
+   "name": "Big Hero 6",
+   "seg_order": [
+    103,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    36,
+    37,
+    38,
+    39
+   ],
+   "audio_langs": [
+    "eng",
+    "fra",
+    "spa"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4"
+   }
+  },
+  {
+   "id": 6,
+   "secs": 3060,
+   "bytes": 13690208256,
+   "chapters": 8,
+   "file": "00006.mpls",
+   "name": "",
+   "seg_order": [
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24
+   ],
+   "audio_langs": [
+    "eng"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4"
+   }
+  },
+  {
+   "id": 7,
+   "secs": 2400,
+   "bytes": 10737418240,
+   "chapters": 8,
+   "file": "00007.mpls",
+   "name": "",
+   "seg_order": [
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    36
+   ],
+   "audio_langs": [
+    "eng"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4"
+   }
+  },
+  {
+   "id": 8,
+   "secs": 900,
+   "bytes": 4026531840,
+   "chapters": 8,
+   "file": "00008.mpls",
+   "name": "",
+   "seg_order": [
+    37,
+    38,
+    39
+   ],
+   "audio_langs": [
+    "eng"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4"
+   }
+  }
+ ],
+ "expected": {
+  "kind": "movie",
+  "titles": [
+   2,
+   3,
+   4,
+   5
+  ],
+  "notes": "Titles 2-5 are the film with a different language title card each; any one of them is right. 6-8 reuse its segments."
+ }
+}

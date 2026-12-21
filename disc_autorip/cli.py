@@ -1,7 +1,7 @@
 """Command line: autorip.py and the disc-autorip command."""
-import argparse, json, os, sys
+import argparse, json, os, re, sys
 import signal as _signal
-from . import (app, config, coverage, detect, diagnostics, drive, library, maintenance, permissions, recovery, run,
+from . import (app, config, coverage, detect, diagnostics, discreport, drive, library, maintenance, permissions, recovery, run,
                selftest, setup, tv)
 
 def set_recovery_mode(mode):
@@ -25,6 +25,8 @@ def main():
     ap.add_argument("--selftest", action="store_true", help="try every part of the setup for real (no disc needed)")
     ap.add_argument("--no-notify", action="store_true", help="with --selftest: don't send a test notification")
     ap.add_argument("--diagnostics", action="store_true", help="write a zip of logs and settings, with personal details removed, for a bug report")
+    ap.add_argument("--disc-report", nargs="?", const="last", metavar="FINGERPRINT",
+                    help="save how a disc's titles looked and what was picked (the last disc read, or this one), for a bug report")
     ap.add_argument("--build-app", action="store_true", help="build and open the Disc Autorip menu-bar app (~/Applications)")
     ap.add_argument("--app-dir", help="with --build-app: put the app here instead of ~/Applications")
     ap.add_argument("--no-launch", action="store_true", help="with --build-app: don't open it afterwards")
@@ -99,6 +101,14 @@ def main():
         zp = diagnostics.diagnostics()
         print(f"Wrote {zp}\nPersonal details were replaced with placeholders. Look it over, then attach it to your GitHub issue.")
         sys.exit(0)
+    if a.disc_report:
+        r = discreport.report(None if a.disc_report == "last" else a.disc_report)
+        if not r:
+            print("No disc report for that disc: it hasn't been read since this version was installed."); sys.exit(1)
+        p = os.path.join(config.DATA, discreport.filename(r))
+        config.save_json_atomic(p, r)
+        print(f"Wrote {p}\nFill in \"expected\" (what should have been ripped), then attach it to your GitHub issue.")
+        sys.exit(0)
     if a.set: sys.exit(app.set_setting(a.set))
     if a.requeue: sys.exit(app.requeue_cli(a.requeue, a.cleanup, a.forget))
     if a.answer: sys.exit(app.answer_cli(*a.answer))
@@ -121,7 +131,9 @@ def main():
     if a.settings:
         import autorip_settings; sys.exit(autorip_settings.main(rest))
     if a.dry_run_title:
-        print(detect.check_library(a.dry_run_title, a.library or library.nas_movies_dir())); sys.exit(0)
+        t = a.dry_run_title; y = detect.year_of(t)          # "Name (2017)" checks with that year
+        if y: t = re.sub(r"\s*\(\d{4}\)\s*$", "", t)
+        print(detect.check_library(t, a.library or library.nas_movies_dir(), y)); sys.exit(0)
     if a.parse_info:
         if a.overrides:
             if not config.CFG.has_section("general"): config.CFG.add_section("general")

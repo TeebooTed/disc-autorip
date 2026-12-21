@@ -14,10 +14,13 @@ def write(p, text, mode=None):
 
 def alive(pid):
     """Running (not gone, and not a zombie waiting for init to reap it)."""
-    try:
-        with open(f"/proc/{pid}/stat") as f: return f.read().rsplit(")", 1)[1].split()[0] != "Z"
-    except OSError:
-        return False
+    if os.path.isdir("/proc/self"):
+        try:
+            with open(f"/proc/{pid}/stat") as f: return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+        except OSError:
+            return False
+    r = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)   # macOS: no /proc
+    return r.returncode == 0 and bool(r.stdout.strip()) and not r.stdout.strip().startswith("Z")
 
 def read(p):
     with open(p) as f: return f.read()
@@ -127,6 +130,25 @@ class Serve(Base):
         self.assertEqual(read(self.runlog).splitlines(), ["run --trigger pid=yes"] * 3)
         self.assertFalse(os.path.exists(serve.PID_FILE)); self.assertFalse(serve.running())
 
+    def test_no_rip_starts_while_the_add_on_is_being_restarted(self):
+        self.fake()
+        serve, addon = self.A.serve, self.A.addon
+        def asked(missing):                          # the Supervisor stops the container while serve waits
+            serve.STOP[0] = True; return True
+        with mock.patch.object(addon, "ADDON", True), mock.patch.object(serve, "RESTART_WAIT", 3), \
+             mock.patch.object(addon, "restart_for_drives", side_effect=asked), \
+             mock.patch.object(self.A.host, "drives_without_a_device_file", return_value=["sr1 11:1"]):
+            serve.run(max_runs=1, ui=False)
+        self.assertFalse(os.path.exists(self.runlog))                # the trigger never ran
+        serve.STOP[0] = False
+        with mock.patch.object(addon, "ADDON", True), mock.patch.object(serve, "RESTART_WAIT", 1), \
+             mock.patch.object(addon, "restart_for_drives", return_value=True), \
+             mock.patch.object(self.A.host, "drives_without_a_device_file", return_value=["sr1 11:1"]), \
+             mock.patch.object(self.A.config, "log") as log:
+            serve.run(max_runs=1, ui=False)                          # no restart came: carries on after the wait
+        self.assertEqual(read(self.runlog).splitlines(), ["run --trigger pid=yes"])
+        self.assertTrue(any("didn't restart" in c.args[0] for c in log.call_args_list))
+
     def test_one_at_a_time(self):
         serve = self.A.serve
         write(serve.PID_FILE, str(os.getpid()))
@@ -221,7 +243,74 @@ class SetupInContainer(Base):
         with mock.patch.object(A.host, "on_a_mount", return_value=True):
             self.assertEqual({i["id"]: i for i in A.setup.check_items()}["library"]["status"], "ok")
             self.assertTrue(A.library.mount_nas())
-        self.assertTrue(A.host.on_a_mount("/proc/self"))             # /proc is always a mount
+        lib_parent = os.path.dirname(lib)                            # a mount anywhere above the folder counts
+        with mock.patch.object(A.host.os.path, "ismount", side_effect=lambda p: p == os.path.realpath(lib_parent)):
+            self.assertTrue(A.host.on_a_mount(os.path.join(lib, "Movies")))
+        with mock.patch.object(A.host.os.path, "ismount", return_value=False):
+            self.assertFalse(A.host.on_a_mount(lib))                 # only the container's own layer
+
+    def fake_sys(self):
+        """/sys/block with a drive (sr0, its sg1) and a USB disk (sdb, sg0) that must be left alone."""
+        sysb = os.path.join(self.T, "sys", "block")
+        write(os.path.join(sysb, "sr0", "dev"), "11:0\n")
+        write(os.path.join(sysb, "sr0", "device", "scsi_generic", "sg1", "dev"), "21:1\n")
+        write(os.path.join(sysb, "sdb", "dev"), "8:16\n")
+        write(os.path.join(sysb, "sdb", "device", "scsi_generic", "sg0", "dev"), "21:0\n")
+        dev = os.path.join(self.T, "dev"); os.makedirs(dev)
+        return sysb, dev
+
+    def test_drive_plugged_in_after_the_start(self):
+        host = self.A.host
+        sysb, dev = self.fake_sys()
+        made = []
+        with mock.patch.object(host, "SYS_BLOCK", sysb), mock.patch.object(host, "DEV_DIR", dev), \
+             mock.patch.object(host.os, "geteuid", return_value=0), \
+             mock.patch.object(host, "_make_node", lambda p, k, n, log: made.append((p, k, n)) or True), \
+             mock.patch.object(host.config, "log") as log:
+            self.assertEqual(host.make_drive_nodes(), ["sr0", "sg1"])
+        self.assertEqual(made, [(os.path.join(dev, "sr0"), stat.S_IFBLK, (11, 0)),
+                                (os.path.join(dev, "sg1"), stat.S_IFCHR, (21, 1))])     # not the USB disk's sg0
+        self.assertIn("/dev/sr0, /dev/sg1", log.call_args[0][0])
+        with mock.patch.object(host.os, "geteuid", return_value=1000):
+            self.assertEqual(host.make_drive_nodes(), [])                   # PUID set: not root, nothing to do
+
+    @unittest.skipUnless(hasattr(os, "geteuid") and os.geteuid() == 0 and sys.platform.startswith("linux"),
+                         "creating device files needs root on Linux")
+    def test_device_files_are_made_once_and_remade_when_the_numbers_change(self):
+        host = self.A.host
+        sysb, dev = self.fake_sys()
+        log = mock.Mock()
+        p = os.path.join(dev, "sr0")
+        try:
+            self.assertTrue(host._make_node(p, stat.S_IFBLK, (11, 0), log))
+        except AssertionError:
+            if log.called and "Operation not permitted" in log.call_args[0][0]: self.skipTest("no CAP_MKNOD here")
+            raise
+        st = os.stat(p)
+        self.assertTrue(stat.S_ISBLK(st.st_mode)); self.assertEqual((os.major(st.st_rdev), os.minor(st.st_rdev)), (11, 0))
+        self.assertFalse(host._make_node(p, stat.S_IFBLK, (11, 0), log))      # already right
+        self.assertTrue(host._make_node(p, stat.S_IFBLK, (11, 1), log))       # another drive took the name
+        self.assertEqual(os.minor(os.stat(p).st_rdev), 1)
+
+    def test_which_drives_have_no_device_file(self):
+        host = self.A.host
+        sysb, dev = self.fake_sys()
+        with mock.patch.object(host, "SYS_BLOCK", sysb), mock.patch.object(host, "DEV_DIR", dev):
+            self.assertEqual(host.drives_without_a_device_file(), ["sr0 11:0", "sg1 21:1"])
+            with mock.patch.object(host, "_node_ok", lambda p, k, n: p.endswith("sr0")):
+                self.assertEqual(host.drives_without_a_device_file(), ["sg1 21:1"])
+        # mknod refused (no CAP_MKNOD): said once, not every minute
+        log = mock.Mock()
+        with mock.patch.object(host.os, "mknod", side_effect=PermissionError(1, "Operation not permitted")):
+            for _ in range(3): self.assertFalse(host._make_node(os.path.join(dev, "sr0"), stat.S_IFBLK, (11, 0), log))
+        self.assertEqual(log.call_count, 1); self.assertIn("Operation not permitted", log.call_args[0][0])
+
+    def test_stop_grace(self):
+        serve = self.A.serve
+        for env, want in ((None, 5), ("40", 40), ("0", 1), ("9999", 280), ("soon", 5)):
+            with mock.patch.dict(os.environ, {} if env is None else {"DISC_AUTORIP_STOP_GRACE": env}):
+                if env is None: os.environ.pop("DISC_AUTORIP_STOP_GRACE", None)
+                self.assertEqual(serve.stop_grace(), want)
 
     def test_makemkv_key_advice(self):
         A = self.A
@@ -229,6 +318,12 @@ class SetupInContainer(Base):
                                                                                    return_value=False):
             item = {i["id"]: i for i in A.setup.check_items()}["makemkv_key"]
         self.assertIn("MAKEMKV_KEY", item["fix"])
+
+    def test_home_assistant_device_id_survives_recreating_the_container(self):
+        ha = self.A.homeassistant
+        with mock.patch.object(ha.socket, "gethostname", return_value="c1d32fd0394a"):
+            self.assertEqual(ha.node_id(), "disc_autorip")
+            self.assertEqual(ha.node_id("drive_2"), "drive_2")
 
     def test_bluray_by_size_when_udev_knows_nothing(self):
         host = self.A.host

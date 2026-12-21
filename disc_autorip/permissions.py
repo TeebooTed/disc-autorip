@@ -76,7 +76,7 @@ def probe():
         if h: hosts.append(("Home Assistant", h, p))
     if library.lib_mode() == "smb" and config.c("nas", "server"):
         hosts.append(("network share", config.c("nas", "server").strip("[]"), 445))
-    for what, sec, port in (("Jellyfin", "jellyfin", 8096), ("Plex", "plex", 32400), ("Emby", "emby", 8096)):
+    for what, sec, port in (("Jellyfin", "jellyfin", 8096), ("Plex", "plex", 32400), ("Emby", "emby", 8096), ("Kodi", "kodi", 8080)):
         if config.cb(sec, "enabled", False) and config.c(sec, "url"):
             h, p = _url_host_port(config.c(sec, "url"), port)
             if h: hosts.append((what, h, p))

@@ -182,7 +182,7 @@ def handle_tv(d, disc, fp, eps, done, label_text, tlist_all=None, resume=None):
         notify.notify("TV disc needs a name", f"{review_label_src(d, disc) or d['disc']}: {len(eps)} episodes found. "
                "Open disc-autorip and enter the show, season and first episode. The disc stays in the drive.",
                actions=["name"])
-        return done("needs-name")
+        return done("needs-name", extra={"kind": "tv", "reason": f"{len(eps)} episodes; which show and season?"})
     nas_ok = library.mount_nas() and library.nas_ready(library.lib_root(), alert=False)
     if not nas_ok:
         notify.notify("Disc not ripped", f"{library.lib_word()} not reachable."); return done("nas-down")

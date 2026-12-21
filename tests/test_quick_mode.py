@@ -125,7 +125,7 @@ class Trigger(unittest.TestCase):
         A = self.load("full", {self.FP: {"result": "needs-recovery", "titles": [0], "name": "Some Movie"}})
         A.mount_nas = lambda: False
         A.jellyfin_lookup_year = lambda n: (None, None)
-        A.check_library = lambda n, lib: ("absent", None)
+        A.check_library = lambda n, lib, year=None: ("absent", None)
         A.run_trigger()
         e = read_json(self.i.state)[self.FP]
         self.assertEqual(e["result"], "nas-down")
@@ -144,7 +144,7 @@ class Trigger(unittest.TestCase):
         A.mount_nas = lambda: True; A.nas_ready = lambda *a, **k: True
         A.lib_root = lambda: self.i.T; A.nas_movies_dir = lambda: self.i.T
         A.jellyfin_lookup_year = lambda n: (None, None)
-        A.check_library = lambda n, lib: ("absent", None)
+        A.check_library = lambda n, lib, year=None: ("absent", None)
         A.free_bytes = lambda p: 10**15
         A.recovery_cleanup = lambda *a: None
         A.rip_with_recovery = lambda d, t, rd, ml, lab, ctx: dict(status="needs-recovery", file=None, tier=1,
@@ -226,7 +226,7 @@ class Trigger(unittest.TestCase):
         A.lib_root = lambda: self.i.T; A.nas_movies_dir = lambda: self.i.T
         A.nas_review_dir = lambda: f"{self.i.T}/review"
         A.jellyfin_lookup_year = lambda n: (None, None)
-        A.check_library = lambda n, lib: ("absent", None)
+        A.check_library = lambda n, lib, year=None: ("absent", None)
         A.free_bytes = lambda p: 10**15
         A.recovery_cleanup = lambda *a: None; A.recovery_alert = lambda *a: None
         A.refresh_jellyfin = lambda: None
@@ -358,7 +358,7 @@ class Trigger(unittest.TestCase):
         A.mount_nas = lambda: True; A.nas_ready = lambda *a, **k: True
         A.lib_root = lambda: self.i.T; A.nas_movies_dir = lambda: self.i.T
         A.jellyfin_lookup_year = lambda n: (None, None)
-        A.check_library = lambda n, lib: ("absent", None)
+        A.check_library = lambda n, lib, year=None: ("absent", None)
         A.free_bytes = lambda p: 10**15
         A.recovery_cleanup = lambda *a: None
         seen = []

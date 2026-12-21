@@ -209,8 +209,29 @@ def classify(tlist, label_says_tv=False, force_movie=False):
         if len(keep) >= int(config.c("general", "tv_episode_min_count", "3")) and similar_lengths(keep):
             return "tv", sorted(keep, key=lambda x: x["id"])
     if not feature:
-        return "none", None
+        main, _ = short_feature(tlist)
+        return ("movie", main) if main else ("none", None)
     return "movie", plain_version(feature, feature[0])
+
+def short_feature(tlist):
+    """For a disc with no feature-length title and no episodes (a 22-minute special with a few extras): (main,
+    candidates). main is the title that clearly is the main program, else None: at least short_feature_min_sec long,
+    half again as long as every other title and twice its size, and not a play-all of other titles. Its copies
+    (another playlist within a minute and 2%) don't count against it; pick_main chooses between them later.
+    candidates: the titles long enough to be it, and any title that keeps it from being clear, longest first (at
+    most 8), to ask about when main is None."""
+    lo = int(config.c("general", "short_feature_min_sec", "900"))
+    order = sorted(tlist, key=lambda t: (t["secs"], t["bytes"]), reverse=True)
+    if not order or order[0]["secs"] < lo: return None, []
+    top = order[0]
+    copies = look_alikes(tlist, top)
+    rest = [t for t in order if t is not top and t not in copies]
+    def dwarfs(t):
+        return top["secs"] >= 1.5 * t["secs"] and (not top["bytes"] or not t["bytes"] or top["bytes"] >= 2 * t["bytes"])
+    inside = [t for t in rest if t.get("segments") and top.get("segments") and t["segments"] < top["segments"]]
+    playall = len(inside) >= 2 and sum(t["secs"] for t in inside) >= 0.8 * top["secs"]
+    cands = [t for t in order if t["secs"] >= lo or not dwarfs(t)][:8]
+    return (top if all(dwarfs(t) for t in rest) and not playall else None), cands
 
 def wraps(t, base):
     """True when title t is title base with something added before or after it (a host's introduction, a
@@ -240,6 +261,34 @@ def order_score(t):
     """How often the segment list steps backwards. The real film plays its segments in order; decoys jump around."""
     o = t.get("seg_order") or []
     return sum(1 for a, b in zip(o, o[1:]) if b < a)
+
+LANG_NAMES = {"eng": "English", "fra": "French", "fre": "French", "spa": "Spanish", "deu": "German", "ger": "German",
+              "ita": "Italian", "jpn": "Japanese", "por": "Portuguese", "nld": "Dutch", "dut": "Dutch", "zho": "Chinese",
+              "chi": "Chinese", "kor": "Korean", "rus": "Russian", "pol": "Polish", "swe": "Swedish", "dan": "Danish",
+              "nor": "Norwegian", "fin": "Finnish", "ces": "Czech", "cze": "Czech", "hun": "Hungarian", "tur": "Turkish",
+              "tha": "Thai", "hin": "Hindi", "ara": "Arabic", "heb": "Hebrew", "ell": "Greek", "gre": "Greek"}
+
+def length_text(secs):
+    h, m = divmod(int(round((secs or 0) / 60)), 60)
+    return f"{h}h {m:02d}m" if h else f"{m} min"
+
+def candidate_info(t):
+    """What tells look-alike titles apart, for the "which title is the movie?" question: playlist file, length,
+    size, chapters, audio languages, and whether its segments play in order."""
+    langs = sorted(t.get("audio_langs") or [])
+    return {"id": t["id"], "minutes": round(t["secs"] / 60, 1), "length": length_text(t["secs"]),
+            "order_score": order_score(t), "playlist": t.get("file") or "", "chapters": t.get("chapters") or 0,
+            "gb": round((t.get("bytes") or 0) / 1e9, 1), "segments": len(t.get("seg_order") or []),
+            "audio": [LANG_NAMES.get(x, x) for x in langs]}
+
+def candidate_label(c):
+    """One line for a candidate title: 'Title 11: 1h 56m, 00800.mpls, English, French, plays in order'."""
+    bits = [c.get("length") or f"{c.get('minutes')} min"]
+    if c.get("playlist"): bits.append(c["playlist"])
+    if c.get("audio"): bits.append(", ".join(c["audio"][:3]) + (" +" if len(c["audio"]) > 3 else ""))
+    if c.get("segments"):
+        bits.append("plays in order" if not c.get("order_score") else f"jumps back {c['order_score']}×")
+    return f"Title {c['id']}: " + ", ".join(bits)
 
 def pick_main(tlist, main, wanted=None):
     """(title, candidates, sure). wanted: a title number saved with the disc's name.
@@ -560,23 +609,72 @@ def same_title(name, t, n=None):
     ka, kb = title_key(name), title_key(t)
     return ka[1] is not None and ka == kb
 
-def check_library(name, lib_dir):
-    """Return ('present', match) | ('absent', None) | ('ambiguous', [matches]) | ('unknown', reason)."""
+# Words that make a different name for the same film ("Avatar Extended Edition", "Frozen The Movie"), as norm() leaves them.
+EDITION_WORDS = re.compile(r"^(?:the|movie|film|extended|edition|special|collectors?|ultimate|anniversary|\d+(?:st|nd|rd|th)|"
+                           r"directors?|cut|final|theatrical|unrated|uncut|remastered|restored|definitive|criterion|imax|"
+                           r"widescreen|fullscreen|3d|hd|4k|uhd|hdr|bluray|dvd|digital|version|redux)+$")
+
+def year_of(s):
+    m = re.search(r"\((\d{4})\)", s or "")
+    return int(m.group(1)) if m else None
+
+def other_year(t, year, years=None):
+    """True when both years are known and they are different films' years ("Batman (1966)" is not a 2017 film).
+    One year apart is allowed: release dates differ by country. years: {name: [years]} from library_years, for a
+    folder named without a year whose films are ("Family/BATMAN/Batman the Movie (1966).mkv")."""
+    if not year: return False
+    y = year_of(t)
+    ys = [y] if y else (years or {}).get(t)
+    return bool(ys) and all(abs(int(year) - v) > 1 for v in ys)
+
+def library_years(idx):
+    """{entry name: [years]} for entries whose year is known: from the name, or for a folder without one, from the
+    video files under it. An entry name that is also something with no year to be found is left out (unknown)."""
+    files = [(rel, year_of(n)) for n, rel in idx if not rel.endswith(os.sep)]
+    out, unknown = {}, set()
+    for n, rel in idx:
+        y = year_of(n)
+        if y: ys = [y]
+        elif rel.endswith(os.sep):
+            ys = [fy for frel, fy in files if frel.startswith(rel)]
+            if not ys or None in ys: ys = None
+            else: ys = sorted(set(ys))
+        else: ys = None
+        if ys is None: unknown.add(n)
+        else: out.setdefault(n, []).extend(v for v in ys if v not in out.get(n, []))
+    return {n: ys for n, ys in out.items() if n not in unknown}
+
+def near_name(n, t):
+    """A name that may be the same film: nearly the same spelling; one name at the start of the other ("Blade Runner
+    2049" / "Blade Runner", "Star Wars Episode IV" / "Star Wars"); one name at the end of the other, after a series or
+    studio name ("National Lampoon's Christmas Vacation", "Indiana Jones and the Raiders of the Lost Ark", "Disney's
+    Frozen"); or the same name plus edition words anywhere ("Avatar Extended Edition"). Not one name in the middle of
+    the other: "The LEGO Batman Movie" is not "Batman". These are asked about, and a known year that differs rules
+    them out (other_year)."""
+    if difflib.SequenceMatcher(None, t, n).ratio() >= 0.8: return True
+    short, long_ = sorted((n, t), key=len)
+    if len(short) < 5 or short not in long_: return False
+    return (long_.startswith(short) or long_.endswith(short)
+            or bool(EDITION_WORDS.match(long_.replace(short, "", 1))))
+
+def check_library(name, lib_dir, year=None):
+    """Return ('present', match) | ('absent', None) | ('ambiguous', [matches]) | ('unknown', reason).
+    year: the film's year when Jellyfin or TMDB knows it; library entries named with another year are other films."""
     n = norm(name)
     hits = jellyfin_search(name)
     if hits:
-        exact = [h for h in hits if same_title(name, h, n)]
+        exact = [h for h in hits if same_title(name, h, n) and not other_year(h, year)]
         if exact: return "present", exact[0]
-    titles = library_titles(lib_dir) if lib_dir else None
-    if titles is None and hits is None:
+    idx = library_index(lib_dir) if lib_dir else None
+    if idx is None and hits is None:
         return "unknown", "no library access (NAS Movies folder not readable)"
-    titles = titles or []
-    exact = [t for t in titles if same_title(name, t, n)]
+    titles = [t for t, _ in idx or []]
+    years = library_years(idx or [])
+    exact = [t for t in titles if same_title(name, t, n) and not other_year(t, year, years)]
     if exact: return "present", exact[0]
     # Near matches: asked about, never taken as the same film. A different sequel number is a different film.
     close = [t for t in titles + (hits or []) if lib_norm(t) and qualifiers_match(name, t) and not sequel_conflict(name, t)
-             and (difflib.SequenceMatcher(None, lib_norm(t), n).ratio() >= 0.8
-                  or (len(n) >= 5 and (n in lib_norm(t) or lib_norm(t) in n)))]
+             and not other_year(t, year, years) and near_name(n, lib_norm(t))]
     if close: return "ambiguous", sorted(set(close))
     return "absent", None
 

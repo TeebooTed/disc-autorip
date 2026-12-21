@@ -37,6 +37,8 @@ CONFIG = os.path.join(DATA, "config.ini")
 BUSY_MSG = A.BUSY_MSG
 EXAMPLE = os.path.join(HERE, "config.example.ini")
 UI = os.path.join(HERE, "ui", "index.html")
+DASHBOARD = os.path.join(HERE, "ui", "dashboard.html")      # the Tailwind status page, at /dashboard
+DASHBOARD_CSS = os.path.join(HERE, "ui", "dashboard.css")   # prebuilt by tools/build-dashboard-css.sh
 TOKEN = secrets.token_urlsafe(24)
 PY = sys.executable
 
@@ -56,6 +58,7 @@ SCHEMA = [
     F("general", "eject_when_done", "bool", "true"),
     F("general", "unnamed_tv", "select", "review", options=["review", "ask"]),
     F("general", "min_length_sec", "int", "2700", min=60, max=4 * 3600, scale=60),
+    F("general", "short_feature_min_sec", "int", "900", min=60, max=4 * 3600, scale=60),
     F("general", "tv_episode_min_sec", "int", "900", min=60, max=4 * 3600, scale=60),
     F("general", "tv_episode_max_sec", "int", "4500", min=60, max=6 * 3600, scale=60),
     F("general", "tv_episode_min_count", "int", "3", min=2, max=50),
@@ -122,6 +125,9 @@ SCHEMA = [
     F("plex", "url", "text", "", pattern=r"^(https?://[^\s]+)?$"),
     F("emby", "enabled", "bool", "false"),
     F("emby", "url", "text", "", pattern=r"^(https?://[^\s]+)?$"),
+    F("kodi", "enabled", "bool", "false"),
+    F("kodi", "url", "text", "", pattern=r"^(https?://[^\s]+)?$"),
+    F("kodi", "user", "text", "kodi", pattern=r"^[^\s:]*$"),
     F("maintenance", "start", "text", "01:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$"),
     F("maintenance", "end", "text", "06:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$"),
     F("integrity", "enabled", "bool", "true"),
@@ -234,7 +240,10 @@ def update_ini(text, updates):
             sec = m.group(1).strip(); out.append(line); continue
         km = re.match(r"^(\s*)([A-Za-z0-9_.\-]+)(\s*[=:]\s*)(.*)$", line)
         if km and sec is not None and (sec, km.group(2)) in pending:
-            out.append(f"{km.group(1)}{km.group(2)}{km.group(3)}{pending.pop((sec, km.group(2)))}")
+            v, sep = pending.pop((sec, km.group(2))), km.group(3)
+            if v and not km.group(4) and sep[:1].isspace() and not sep[-1:].isspace():
+                sep += " "                                    # "host =" (empty) -> "host = x", not "host =x"
+            out.append(f"{km.group(1)}{km.group(2)}{sep}{v}")
             continue
         out.append(line)
     if sec is not None:
@@ -364,20 +373,106 @@ def needs_recovery_discs():
     out.sort(key=lambda x: x["when"], reverse=True)
     return out
 
-def recent_discs(limit=14):
+# A disc in one of these waits for you: a title to pick or a name to give. It stays in the drive and isn't read again.
+WAITING = ("needs-title", "needs-name", "no-name", "ambiguous", "unknown")
+REASONS = {"needs-title": "Which title is the movie?", "needs-name": "Which film is it?", "no-name": "Needs a name",
+           "ambiguous": "Already in the library?", "unknown": "Couldn't check the library"}
+
+def name_from_fp(fp):
+    """The disc's own name (the fingerprint's second field), else its label, cleaned up; "" for a generic one
+    like DVD_VIDEO. For records from before the guessed name was kept (rc2)."""
+    for raw in fp.split("|")[1::-1] if "|" in fp else [fp]:
+        raw = raw.strip()
+        if raw and not GENERIC.match(raw): return detect.clean_name(raw)
+    return ""
+
+def disc_kind(e):
+    """"tv" for a TV disc that waits for a show name, else "movie". rc2 recorded no kind: its movie needs-name
+    records have the series list, its TV ones nothing."""
+    if e.get("kind") in ("tv", "movie"): return e["kind"]
+    return "tv" if e.get("result") == "needs-name" and "series" not in e else "movie"
+
+def disc_id(fp):
+    """The short id Home Assistant uses for a disc (homeassistant.qid)."""
+    import hashlib
+    return hashlib.sha1(fp.encode("utf-8")).hexdigest()[:12]
+
+def disc_in_tray():
+    """The fingerprint of the disc in the drive, as the ripper last read it ("" if none or unknown)."""
+    try: j = A.read_json(os.path.join(A.STATE_DIR, "in-tray-seen.json"))
+    except Exception: return ""
+    return (j.get("fp") or "") if isinstance(j, dict) else ""
+
+def recent_discs(limit=14, drive=None):
+    """drive: the drive's status if the caller has it (the Home Assistant bridge asks every 10 seconds)."""
     try: st = A.read_state_file(state_file())
     except A.StateCorrupt: return []
+    tray = disc_in_tray() if (drive or drive_status()) == "disc" else ""
     out = []
     for fp, v in st.items():
         parts = fp.split("|")
-        rf = [f for f in (v or {}).get("review_files", []) if isinstance(f, str)]
+        v = v or {}
+        rf = [f for f in v.get("review_files", []) if isinstance(f, str)]
         ds = disc_set(parts[0])
-        out.append({"fp": fp, "label": parts[0], "name": parts[1] if len(parts) > 1 else "",
+        cands = [dict(c, text=detect.candidate_label(c)) for c in v.get("candidates", []) if isinstance(c, dict)]
+        out.append({"fp": fp, "id": disc_id(fp), "label": parts[0], "name": parts[1] if len(parts) > 1 else "",
                     "set": ds[0] if ds else "", "set_disc": ds[1] if ds else 0,
-                    "when": (v or {}).get("when", ""), "result": (v or {}).get("result", ""),
-                    "review_files": rf, "candidates": (v or {}).get("candidates", [])})
+                    "when": v.get("when", ""), "result": v.get("result", ""),
+                    "review_files": rf, "candidates": cands, "in_tray": bool(tray) and fp == tray, "kind": disc_kind(v),
+                    "guess": v.get("name") if isinstance(v.get("name"), str) and v.get("name") else
+                             (name_from_fp(fp) if v.get("result") in WAITING else ""),
+                    "reason": v.get("reason", "") if isinstance(v.get("reason"), str) else "",
+                    "matches": [m for m in v.get("matches", []) if isinstance(m, str)][:8]})
     out.sort(key=lambda x: x["when"], reverse=True)
     return out[:limit]
+
+def question_for(d):
+    """The question a waiting disc asks, for Home Assistant and notifications."""
+    if d.get("result") == "needs-name" and d.get("kind") == "tv": return "Which show is it?"
+    return REASONS.get(d.get("result"), d.get("result") or "")
+
+def waiting_disc(drive=None):
+    """The disc that waits for you: the one in the drive, else the latest one that does (None if none)."""
+    ds = [d for d in recent_discs(limit=50, drive=drive) if d["result"] in WAITING]
+    hit = next((d for d in ds if d["in_tray"]), None)
+    if hit: return hit
+    # A disc is in the drive but isn't waiting (it was just named and is being read again, or it's already
+    # handled): don't fall back to an older disc that isn't in the drive, or a name typed for the disc in the
+    # drive would be saved for that other disc.
+    if (drive or drive_status()) == "disc": return None
+    return ds[0] if ds else None
+
+def answer_disc(fp, title_number=None, name=None):
+    """Pick the movie's title and/or name a waiting disc, from Home Assistant or a phone: saved for this exact disc
+    (like "Only this disc" in the settings screen), keeping what was saved before, then queued to be read again.
+    Returns (ok, message)."""
+    try: st = A.read_state_file(state_file())
+    except A.StateCorrupt: return False, "The disc history can't be read."
+    e = st.get(fp)
+    if e is None: return False, "That disc isn't in the history."
+    if disc_kind(e) == "tv":
+        return False, "That's a TV disc: name the show, season and first episode on the settings screen."
+    old = next((o for o in read_overrides() if o["exact"] and o["fp"].lower() == fp.lower()), None)
+    p = (old or {}).get("parsed") or {}
+    if p.get("kind") not in (None, "movie"): return False, "That disc is named as a TV show; change it in the settings screen."
+    # rc2 records have no guessed name: the disc's own name (fingerprint field 2), else its label
+    cur = name if name is not None else (p.get("name") or e.get("name") or name_from_fp(fp))
+    cur = re.sub(r"\s+", " ", str(cur)).strip()
+    m = re.match(r"^(.*?)\s*\((\d{4})\)$", cur)
+    title, year = (m.group(1), m.group(2)) if m else (cur, "")
+    if not title: return False, "Give the disc a name first (the film's title, and its year if you know it)."
+    if title_number is None: title_number = p.get("title")
+    if title_number is not None:
+        ids = {c.get("id") for c in e.get("candidates") or [] if isinstance(c, dict)}
+        if ids and int(title_number) not in ids:
+            return False, f"Title {title_number} isn't one of the look-alike titles ({', '.join(map(str, sorted(ids)))})."
+    o = {"kind": "movie", "title": title, "year": year, "title_number": "" if title_number is None else str(title_number)}
+    if p.get("editions"): o["editions"] = p["editions"]
+    try: value = override_value(o)
+    except ValueError as err: return False, str(err)
+    save_override("fp:" + fp, value)
+    requeue(fp)
+    return True, f"Saved “{value}” for this disc; it's read again now."
 
 def norm(s):
     s = re.sub(r"\(\d{4}\)", "", s.lower())
@@ -555,8 +650,10 @@ def keychain_save(kind, value, existing=""):
         svc = cfg["tmdb.token_keychain_service"] or "tmdb-token"
         cmd = f"add-generic-password -U -a disc-autorip -s {_sec_quote(svc)} -l {_sec_quote('disc-autorip TMDB key')} -w {_sec_quote(value)}"
         check = ["security", "find-generic-password", "-a", "disc-autorip", "-s", svc, "-w"]
-    elif kind in ("plex_token", "emby_key"):
-        sec, key, dflt = ("plex", "token_keychain_service", "plex-token") if kind == "plex_token" else ("emby", "api_key_keychain_service", "emby-api-key")
+    elif kind in ("plex_token", "emby_key", "kodi_password"):
+        sec, key, dflt = {"plex_token": ("plex", "token_keychain_service", "plex-token"),
+                          "emby_key": ("emby", "api_key_keychain_service", "emby-api-key"),
+                          "kodi_password": ("kodi", "password_keychain_service", "kodi-password")}[kind]
         svc = configparser_get(sec, key) or dflt
         cmd = f"add-generic-password -U -a disc-autorip -s {_sec_quote(svc)} -w {_sec_quote(value)}"
         check = ["security", "find-generic-password", "-a", "disc-autorip", "-s", svc, "-w"]
@@ -629,6 +726,7 @@ def keyring_save_linux(kind, value, cfg):
                  "tmdb_token": ("tmdb", "token_keychain_service", "tmdb-token"),
                  "plex_token": ("plex", "token_keychain_service", "plex-token"),
                  "emby_key": ("emby", "api_key_keychain_service", "emby-api-key"),
+                 "kodi_password": ("kodi", "password_keychain_service", "kodi-password"),
                  "jellyfin_key": ("jellyfin", "api_key_keychain_service", "jellyfin-api-key"),
                  "mqtt_password": ("mqtt", "password_keychain_service", "mqtt-password")}.get(kind)
         if not where: return False, "Unknown secret."
@@ -685,6 +783,8 @@ def state_payload():
 
 # ---------------------------------------------------------------- remote mode (Docker): password and sessions
 REMOTE = {"on": False, "password": "", "sessions": {}, "fails": {}}
+# The Home Assistant add-on: requests from Home Assistant's ingress proxy were signed in by Home Assistant already.
+TRUSTED_PROXY = os.environ.get("DISC_AUTORIP_TRUSTED_PROXY", "").strip()
 SESSION_DAYS = 30
 COOKIE = "dar_session"
 LOGIN_PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
@@ -727,6 +827,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 
     def _session_ok(self):
+        if TRUSTED_PROXY and self.client_address[0] == TRUSTED_PROXY: return True
         from http.cookies import SimpleCookie
         try: c = SimpleCookie(self.headers.get("Cookie") or "")
         except Exception: return False
@@ -772,10 +873,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Frame-Options", "DENY")
+        # Remote mode may be shown inside Home Assistant (its ingress panel is a frame on the same site); never
+        # inside another site's page.
+        frame = "'self'" if REMOTE["on"] else "'none'"
+        self.send_header("X-Frame-Options", "SAMEORIGIN" if REMOTE["on"] else "DENY")
         self.send_header("Content-Security-Policy",
                          "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
-                         "connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
+                         f"connect-src 'self'; img-src 'self' data:; frame-ancestors {frame}")
         self.end_headers(); self.wfile.write(data)
 
     def _authed(self):
@@ -785,10 +889,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if not self._host_ok(): return self._send(403, {"error": "bad host"})
         u = urlparse(self.path)
-        if REMOTE["on"] and u.path in ("/", "/login") and not self._session_ok():
+        if u.path == "/dashboard.css":            # static styles, no secrets: also before signing in
+            return self._send(200, A.read_file(DASHBOARD_CSS, "rb"), "text/css; charset=utf-8")
+        if REMOTE["on"] and u.path in ("/", "/login", "/dashboard") and not self._session_ok():
             return self._page(200, LOGIN_PAGE.replace("__ERR__", ""))
-        if u.path == "/":
-            with open(UI, encoding="utf-8") as f: html = f.read().replace("__TOKEN__", TOKEN)
+        if u.path in ("/", "/dashboard"):
+            with open(UI if u.path == "/" else DASHBOARD, encoding="utf-8") as f: html = f.read().replace("__TOKEN__", TOKEN)
             return self._send(200, html.encode(), "text/html; charset=utf-8")
         if not self._authed(): return self._send(403, {"error": "forbidden"})
         if u.path == "/api/state": return self._send(200, state_payload())
@@ -900,6 +1006,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 d = os.path.join(HOME, "tools", "bin"); os.makedirs(d, exist_ok=True)
                 subprocess.run(["open", d], capture_output=True, timeout=15)
                 return self._send(200, {"ok": True, "message": f"Put the ffmpeg program in {d}, then choose Check."})
+            if name == "media_test":
+                from disc_autorip import mediaservers
+                res = mediaservers.test()
+                if not res: return self._send(200, {"ok": False, "message": "No media server is switched on."})
+                return self._send(200, {"ok": all(ok for _n, ok, _m in res),
+                                        "message": "; ".join(f"{n}: {m}" for n, ok, m in res)})
             if name == "mqtt_test":
                 rc, out = run_autorip("--mqtt-test", timeout=60)
                 return self._send(200, {"ok": rc == 0, "message": out.strip().splitlines()[-1] if out.strip() else ""})
@@ -992,6 +1104,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if "401" in msg: msg = "TMDB didn't accept the key. Check it and save it again."
                 elif "no TMDB key" in msg: msg = "Save a TMDB key first."
                 return self._send(422, {"error": f"TMDB lookup failed: {msg[:160]}"})
+        if path == "/api/disc-report":
+            from disc_autorip import discreport
+            r = discreport.report(str(body.get("fp") or "")) if body.get("fp") else None
+            if not r: return self._send(404, {"error": "No report for this disc: it was read before reports were "
+                                                       "added, or too long ago. Rip it again, then save the report."})
+            return self._send(200, {"name": discreport.filename(r), "report": r})
         if path == "/api/upgrade":
             ok, msg = answer_upgrade(str(body.get("fp") or ""), str(body.get("choice") or ""))
             q, k = upgrade_lists()
@@ -1002,6 +1120,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             q, k = upgrade_lists()
             return self._send(200 if ok else 422, {"ok": ok, "message": msg, "error": "" if ok else msg,
                                                    "questions": q, "kept": k})
+        if path == "/api/answer-disc":
+            tn = body.get("title")
+            if tn is not None and not str(tn).isdigit(): return self._send(422, {"error": "The title number is a number."})
+            nm = body.get("name")
+            ok, msg = answer_disc(str(body.get("fp") or ""), title_number=int(tn) if tn is not None else None,
+                                  name=str(nm) if nm is not None else None)
+            return self._send(200 if ok else 422, {"ok": ok, "message": msg, "error": "" if ok else msg,
+                                                   "discs": recent_discs(), "overrides": read_overrides()})
         if path == "/api/requeue":
             ok = requeue(str(body.get("fp") or ""), bool(body.get("cleanup")), forget=bool(body.get("forget")))
             return self._send(200 if ok else 404, {"ok": ok, "discs": recent_discs()})

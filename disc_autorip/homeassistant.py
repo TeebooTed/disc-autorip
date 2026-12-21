@@ -19,7 +19,7 @@ never waits on the network: it only writes files the bridge reads.
     notify.notify) become events that automations can trigger on.
 """
 import configparser, fcntl, hashlib, json, os, re, socket, subprocess, sys, time
-from . import config, mqtt
+from . import config, host, mkvkey, mqtt
 
 LOCK = os.path.join(config.STATE_DIR, "mqtt.lock")
 OUTBOX = os.path.join(config.STATE_DIR, "ha_outbox")
@@ -43,6 +43,8 @@ FINISHED_TYPES = list(FINISHED) + ["failed"]
 ATTENTION = {"needs-name", "no-name", "ambiguous", "needs-title", "unknown"}
 NOTIFY_TYPES = ["info", "attention", "question"]
 PHONE_ACTIONS = {"upgrade": ("UPGRADE", "Upgrade"), "keep": ("KEEP", "Keep library copy"), "rip_again": ("RIPAGAIN", "Rip again")}
+NO_DISC = "none"            # the title select and waiting sensor when no disc waits
+TITLE_BUTTONS = 2           # phone buttons for the likeliest look-alike titles (phones show up to 3 buttons)
 
 def finished_type(result):
     for k, v in FINISHED.items():
@@ -65,7 +67,10 @@ def settings():
     return s
 
 def node_id(configured=""):
-    raw = configured or "disc_autorip_" + (socket.gethostname().split(".")[0] or "mac")
+    # A container's host name changes every time it is recreated (an update), which would make a new device in
+    # Home Assistant each time: there, one fixed id. Set node_id to tell two of them apart.
+    default = "disc_autorip" if host.CONTAINER else "disc_autorip_" + (socket.gethostname().split(".")[0] or "mac")
+    raw = configured or default
     return re.sub(r"[^a-z0-9_]+", "_", raw.lower()).strip("_") or "disc_autorip"
 
 def enabled():
@@ -83,7 +88,7 @@ def read_status():
     except Exception: return {}
 
 # ---------------- for the ripper: hand notifications over, start the bridge ----------------
-def queue_notification(title, message, actions=None, fp="", quiet=False):
+def queue_notification(title, message, actions=None, fp="", quiet=False, kind=None):
     """Called by notify.notify(): leave the notification for the bridge (it becomes an HA event). Never raises."""
     try:
         s = settings()
@@ -91,7 +96,7 @@ def queue_notification(title, message, actions=None, fp="", quiet=False):
         os.makedirs(OUTBOX, exist_ok=True)
         config.save_json_atomic(os.path.join(OUTBOX, f"{time.time():.6f}-{os.getpid()}.json"),
                                 {"title": title, "message": message, "actions": list(actions or []), "fp": fp or "",
-                                 "quiet": bool(quiet), "time": time.time()})
+                                 "quiet": bool(quiet), "time": time.time(), "kind": kind or ""})
     except Exception as e:
         config.log(f"Home Assistant: notification not queued: {e}")
 
@@ -163,7 +168,19 @@ class Topics:
     def event(self, what): return f"{self.base}/event/{what}"
     def config(self, component, obj): return f"{self.disc}/{component}/{self.node}/{obj}/config"
 
-def entities(t):
+def _addon():
+    from . import addon
+    return addon.ADDON           # Home Assistant lists the add-on's updates itself
+
+def update_payload():
+    from . import updates
+    u = updates.cached() or {}
+    cur = config.__version__
+    return {"installed_version": cur, "latest_version": u.get("latest") or cur,
+            "release_url": u.get("url") or "https://github.com/TeebooTed/disc-autorip/releases",
+            "release_summary": updates.how_to_update(), "title": "Disc Autorip"}
+
+def entities(t, options=None):
     """(component, object id, config) for every entity. Names are shown after the device name ("Disc Autorip")."""
     st = t.state
     def v(key): return "{{ value_json.%s }}" % key
@@ -188,6 +205,19 @@ def entities(t):
         ("sensor", "needs_attention", {"name": "Needs attention", "state_topic": st, "value_template": v("attention"),
                                        "json_attributes_topic": t.attr("attention"), "unit_of_measurement": "discs",
                                        "icon": "mdi:alert-circle-outline"}),
+        ("sensor", "waiting", {"name": "Waiting for you", "state_topic": st, "value_template": v("waiting"),
+                               "json_attributes_topic": t.attr("waiting"), "icon": "mdi:account-question-outline"}),
+        ("select", "movie_title", {"name": "Movie title", "state_topic": st, "value_template": v("title_pick"),
+                                   "command_topic": t.set("title"), "options": options or [NO_DISC],
+                                   "icon": "mdi:filmstrip-box-multiple"}),
+        ("text", "disc_name", {"name": "Disc name", "state_topic": st, "value_template": v("name_guess"),
+                               "command_topic": t.set("name"), "min": 0, "max": 200, "icon": "mdi:form-textbox"}),
+        ("sensor", "makemkv_key", {"name": "MakeMKV key", "state_topic": st, "value_template": v("key"),
+                                   "json_attributes_topic": t.attr("key"), "device_class": "enum",
+                                   "options": mkvkey.STATUSES, "entity_category": "diagnostic", "icon": "mdi:key-variant"}),
+        *([] if _addon() else [
+        ("update", "update", {"name": None, "state_topic": t.attr("update"), "title": "Disc Autorip",
+                              "icon": "mdi:disc-player"})]),
         ("binary_sensor", "ripping", {"name": "Ripping", "state_topic": st, "value_template": v("ripping"),
                                       "payload_on": "ON", "payload_off": "OFF", "device_class": "running"}),
         ("binary_sensor", "disc_in_drive", {"name": "Disc in drive", "state_topic": st, "value_template": v("drive"),
@@ -211,13 +241,19 @@ def entities(t):
                                    "event_types": NOTIFY_TYPES, "icon": "mdi:bell-outline"}),
     ]
 
-def discovery(t):
+def title_options(waiting):
+    """The Movie title select's options, from the waiting attributes: "none", then a line per look-alike title of
+    the disc that waits."""
+    if (waiting or {}).get("result") != "needs-title": return [NO_DISC]
+    return [NO_DISC] + [c["text"] for c in waiting.get("candidates") or [] if c.get("text")]
+
+def discovery(t, options=None):
     """{config topic: payload} for every entity."""
     device = {"identifiers": [t.node], "name": "Disc Autorip", "manufacturer": "disc-autorip", "model": "disc-autorip",
               "sw_version": config.__version__}
     origin = {"name": "disc-autorip", "sw_version": config.__version__}
     out = {}
-    for comp, obj, cfg in entities(t):
+    for comp, obj, cfg in entities(t, options):
         out[t.config(comp, obj)] = dict(cfg, unique_id=f"{t.node}_{obj}", availability_topic=t.availability,
                                         device=device, origin=origin)
     return out
@@ -252,6 +288,8 @@ def snapshot(drive=None):
     needs = S.needs_recovery_discs()
     attention = [d for d in S.recent_discs(limit=50) if d.get("result") in ATTENTION]
     last = last_history()
+    key = mkvkey.read()
+    w = S.waiting_disc(drive)
     pct = pr.get("pct")
     state = {
         "status": "ripping" if busy else "off" if not on else "practice" if practice else "idle",
@@ -267,16 +305,49 @@ def snapshot(drive=None):
         "last_result": last.get("result") or "none",
         "question": (open_q[0]["text"] or open_q[0]["name"])[:250] if open_q else "none",
         "needs_recovery": len(needs), "attention": len(attention),
+        "key": key.get("status") or "unknown",
+        "waiting": waiting_text(S, w)[:250] if w else NO_DISC,
+        "title_pick": NO_DISC,
+        "name_guess": ((w.get("guess") or w.get("name") or w.get("label")) if w else "")[:200],
     }
     attrs = {
         "last": {k: last.get(k) for k in ("when", "label", "name", "kind", "result", "files", "minutes")} if last else {},
         "questions": {"questions": [{"id": qid(q["fp"]), "name": q["name"], "text": q["text"], "library_file": q["library_file"],
                                      "when": q["when"]} for q in open_q]},
         "needs_recovery": {"discs": [{"id": qid(d["fp"]), "name": d["name"], "label": d["label"], "when": d["when"]} for d in needs]},
-        "attention": {"discs": [{"id": qid(d["fp"]), "label": d["label"], "name": d["name"], "result": d["result"],
+        "key": {"expires": key.get("expires") or "", "checked": key.get("checked") or 0},
+        **({} if _addon() else {"update": update_payload()}),
+        "attention": {"discs": [{"id": qid(d["fp"]), "label": d["label"], "name": d.get("guess") or d["name"],
+                                 "result": d["result"], "reason": d.get("reason") or S.question_for(d),
                                  "when": d["when"]} for d in attention]},
+        "waiting": waiting_attrs(S, w),
     }
     return state, attrs
+
+def waiting_text(S, w):
+    """The Waiting for you sensor: "Which title is the movie? Cars (6 look-alike titles)"."""
+    q = S.question_for(w)
+    name = w.get("guess") or w.get("name") or w.get("label")
+    detail = f" ({w['reason']})" if w.get("reason") else ""
+    return f"{q} {name}{detail}"
+
+def waiting_attrs(S, w):
+    if not w: return {"id": "", "in_drive": False, "candidates": [], "matches": [], "how": ""}
+    if w["result"] == "needs-title":
+        how = ("Pick the movie's title in Movie title (the one that plays in order is usually right), or on the "
+               "settings screen.")
+    elif w["result"] == "ambiguous":
+        how = "If it's a different film, type its full name (and year) in Disc name. If it's the same film, eject it."
+    elif w.get("kind") == "tv":
+        how = "Name the show, season and first episode on the settings screen (a TV disc can't be named from here)."
+    else:
+        how = "Type the film's name (and year, like Cars (2006)) in Disc name, or name it on the settings screen."
+    return {"id": qid(w["fp"]), "label": w["label"], "name": w.get("guess") or w["name"], "result": w["result"],
+            "kind": w.get("kind", "movie"), "question": S.question_for(w), "reason": w.get("reason", ""),
+            "in_drive": w["in_tray"], "when": w["when"],
+            "candidates": [{k: c.get(k) for k in ("id", "text", "length", "playlist", "audio", "chapters", "gb",
+                                                  "order_score")} for c in w.get("candidates", [])],
+            "matches": w.get("matches", []), "how": how}
 
 # ---------------- the bridge ----------------
 class Bridge:
@@ -288,11 +359,15 @@ class Bridge:
         try: self.hist_pos = os.path.getsize(HISTORY)       # events only for discs finished from now on
         except OSError: self.hist_pos = 0
         self.dirty = True
+        self.options = [NO_DISC]
+        self.url = None
 
     def start(self):
         c, t = self.c, self.t
         c.on_message = self.on_message
-        for topic, cfg in discovery(t).items():
+        try: self.options = title_options(snapshot(None)[1].get("waiting"))
+        except Exception as e: config.log(f"Home Assistant: no title list: {e!r}")
+        for topic, cfg in discovery(t, self.options).items():
             c.publish(topic, json.dumps(cfg), retain=True)
         c.publish(t.availability, "online", retain=True)
         c.subscribe(f"{t.base}/set/+", t.action, f"{t.disc}/status")
@@ -304,7 +379,7 @@ class Bridge:
         try:
             if topic == f"{self.t.disc}/status":
                 if text == "online":          # Home Assistant restarted: send the device again
-                    for tp, cfg in discovery(self.t).items(): self.c.publish(tp, json.dumps(cfg), retain=True)
+                    for tp, cfg in discovery(self.t, self.options).items(): self.c.publish(tp, json.dumps(cfg), retain=True)
                     self.c.publish(self.t.availability, "online", retain=True); self.last_state = None
                 return
             if topic == self.t.action:
@@ -340,6 +415,25 @@ class Bridge:
             self.answer(q[0]["fp"], what)
         elif what == "answer":
             j = json.loads(text); self.answer(self.fp_for(j.get("fp") or "", j.get("id") or ""), str(j.get("choice") or ""))
+        elif what == "title":
+            if text == NO_DISC: return
+            w = S.waiting_disc(self.drive)
+            pick = [c for c in (w or {}).get("candidates", []) if c["text"] == text]
+            if not w or w["result"] != "needs-title" or not pick: raise ValueError("that title isn't on the waiting disc")
+            ok, msg = S.answer_disc(w["fp"], title_number=pick[0]["id"])
+            config.log(f"Home Assistant: movie title {pick[0]['id']} for {w['label']}: {msg}")
+            if not ok: raise ValueError(msg)
+        elif what == "name":
+            w = S.waiting_disc(self.drive)
+            if not w: raise ValueError("no disc waits for a name")
+            if w.get("kind") == "tv":
+                msg = "That's a TV disc: name the show, season and first episode on the settings screen."
+                self.notification_event("Disc not named", msg, [], w["fp"], False, "info"); raise ValueError(msg)
+            if not text or text == (w.get("guess") or w.get("name") or w.get("label")): return   # unchanged
+            ok, msg = S.answer_disc(w["fp"], name=text)
+            config.log(f"Home Assistant: name for {w['label']}: {msg}")
+            if not ok:
+                self.notification_event("Disc not named", msg, [], w["fp"], False, "info"); raise ValueError(msg)
         elif what == "requeue":
             j = json.loads(text) if text.startswith("{") else {"id": text}
             fp = self.fp_for(j.get("fp") or "", j.get("id") or "")
@@ -349,11 +443,15 @@ class Bridge:
             raise ValueError("unknown command")
 
     def phone_action(self, text):
-        m = re.match(r"^DAR_(UPGRADE|KEEP|RIPAGAIN)_([0-9a-f]{12})$", text)
-        if not m: return                       # another automation's action
+        m = re.match(r"^DAR_(UPGRADE|KEEP|RIPAGAIN|TITLE)_([0-9a-f]{12})(?:_(\d{1,4}))?$", text)
+        if not m or (m.group(1) == "TITLE") != bool(m.group(3)): return     # another automation's action
         fp = self.fp_for("", m.group(2), quiet=True)
         if not fp: return                       # another disc-autorip install's disc
-        if m.group(1) == "RIPAGAIN":
+        if m.group(1) == "TITLE":
+            ok, msg = _settings_module().answer_disc(fp, title_number=int(m.group(3)))
+            config.log(f"Home Assistant: movie title {m.group(3)} picked on the phone: {msg}")
+            if not ok: self.notification_event("Title not picked", msg, [], fp, False, "info")
+        elif m.group(1) == "RIPAGAIN":
             _settings_module().requeue(fp); config.log(f"Home Assistant: disc queued to rip again from the phone: {fp}")
         else:
             self.answer(fp, "upgrade" if m.group(1) == "UPGRADE" else "keep")
@@ -381,6 +479,13 @@ class Bridge:
         if self.drive is None or now - self.drive_at >= 10:
             self.drive, self.drive_at = _settings_module().drive_status(), now
         state, attrs = snapshot(self.drive)
+        opts = title_options(attrs.get("waiting"))
+        if opts != self.options:          # a select's options are in its discovery config: send it again
+            self.options = opts
+            for tp, cfg in discovery(self.t, opts).items():
+                if "/select/" in tp and tp.endswith("/movie_title/config"):
+                    self.c.publish(tp, json.dumps(cfg), retain=True)
+            force = True
         force = force or now - self.last_full >= 300
         if force or state != self.last_state:
             self.c.publish(self.t.state, json.dumps(state), retain=True); self.last_state = state
@@ -389,13 +494,42 @@ class Bridge:
             self.last_attrs = attrs
         if force: self.last_full = now
 
-    def notification_event(self, title, message, actions, fp, quiet):
-        kind = "question" if "upgrade" in actions else "attention" if set(actions) & {"name", "rip_again"} else "info"
+    def notification_event(self, title, message, actions, fp, quiet, kind=None):
+        if kind not in NOTIFY_TYPES:
+            kind = "question" if "upgrade" in actions else "attention" if set(actions) & {"name", "rip_again"} else "info"
         ph = [{"action": f"DAR_{PHONE_ACTIONS[a][0]}_{qid(fp)}", "title": PHONE_ACTIONS[a][1]}
               for a in actions if a in PHONE_ACTIONS and fp]
+        ph = self.title_buttons(fp) + ph
         self.c.publish(self.t.event("notification"), json.dumps(
             {"event_type": kind, "title": title, "message": message, "actions": ph, "disc_id": qid(fp) if fp else "",
-             "tag": f"disc-autorip-{qid(fp)}" if fp else "disc-autorip", "quiet": bool(quiet)}))
+             "tag": f"disc-autorip-{qid(fp)}" if fp else "disc-autorip", "quiet": bool(quiet),
+             "url": self.page_url()}))
+
+    def title_buttons(self, fp):
+        """A disc that asks which title is the movie: a button for each of the likeliest titles (those that play in
+        order first), so it can be answered from the notification."""
+        if not fp: return []
+        try: e = _settings_module().A.read_state_file(_settings_module().state_file()).get(fp) or {}
+        except Exception: return []
+        if e.get("result") != "needs-title": return []
+        from . import detect
+        cs = [c for c in e.get("candidates") or [] if isinstance(c, dict) and "id" in c][:TITLE_BUTTONS]
+        return [{"action": f"DAR_TITLE_{qid(fp)}_{int(c['id'])}",
+                 "title": f"Rip title {c['id']} ({c.get('length') or detect.length_text((c.get('minutes') or 0) * 60)})"}
+                for c in cs]
+
+    def page_url(self):
+        """Where tapping a notification goes: the add-on's page in Home Assistant ("" outside the add-on)."""
+        if self.url is None:
+            self.url = ""
+            if _addon():
+                try:
+                    from . import addon
+                    info = addon.supervisor("/addons/self/info") or {}
+                    if info.get("slug") and info.get("ingress"): self.url = f"/hassio/ingress/{info['slug']}"
+                except Exception as e:
+                    config.log(f"Home Assistant: add-on page address unknown: {e!r}")
+        return self.url
 
     def send_outbox(self):
         try: names = sorted(os.listdir(OUTBOX))
@@ -406,7 +540,7 @@ class Bridge:
             except Exception: m = None
             if m and time.time() - m.get("time", 0) < 86400:     # a day-old notification isn't news any more
                 self.notification_event(m.get("title", ""), m.get("message", ""), m.get("actions") or [], m.get("fp", ""),
-                                        m.get("quiet", False))
+                                        m.get("quiet", False), m.get("kind"))
             try: os.remove(p)
             except OSError: pass
 

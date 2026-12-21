@@ -357,6 +357,6 @@ def after_copy(dest):
     maintenance.after_copy(dest)
 
 def refresh_media_servers():
-    """Ask Jellyfin, Plex and Emby (whichever are set up) to look for the new files."""
+    """Ask Jellyfin, Plex, Emby and Kodi (whichever are set up) to look for the new files."""
     refresh_jellyfin()
     mediaservers.refresh_others()

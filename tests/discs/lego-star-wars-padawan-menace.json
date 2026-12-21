@@ -1,0 +1,152 @@
+{
+ "format": 1,
+ "version": "1.1.0",
+ "when": "2026-12-20T15:03:47",
+ "source": "Rebuilt from Dale's 2026-12-20 notes (makemkvcon info table), not the saved report: segment orders unknown. Title 0's size is the ripped file's; the others are as listed (rounded).",
+ "fingerprint": "LEGO_STAR_WARS|LEGO® Star Wars®: The Padawan Menace|7|1324|12004460544",
+ "label": "LEGO_STAR_WARS",
+ "disc_name": "LEGO® Star Wars®: The Padawan Menace",
+ "disc_type": "Blu-ray disc",
+ "label_says_tv": false,
+ "force_movie": false,
+ "settings": {
+  "general.min_length_sec": "2700",
+  "general.tv_episode_min_sec": "900",
+  "general.tv_episode_min_count": "3"
+ },
+ "picked": {
+  "kind": "none",
+  "titles": []
+ },
+ "result": "no-feature",
+ "titles": [
+  {
+   "id": 0,
+   "secs": 1324,
+   "bytes": 6290467671,
+   "chapters": 6,
+   "file": "00800.mpls",
+   "name": "LEGO® Star Wars®: The Padawan Menace",
+   "seg_order": [],
+   "audio_langs": [
+    "eng",
+    "fra",
+    "spa"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4"
+   }
+  },
+  {
+   "id": 1,
+   "secs": 135,
+   "bytes": 310000000,
+   "chapters": 2,
+   "file": "00020.mpls",
+   "name": "LEGO® Star Wars®: The Padawan Menace",
+   "seg_order": [],
+   "audio_langs": [
+    "eng"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4"
+   }
+  },
+  {
+   "id": 2,
+   "secs": 315,
+   "bytes": 1400000000,
+   "chapters": 0,
+   "file": "00300.m2ts",
+   "name": "LEGO® Star Wars®: The Padawan Menace",
+   "seg_order": [],
+   "audio_langs": [
+    "eng"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4"
+   }
+  },
+  {
+   "id": 3,
+   "secs": 346,
+   "bytes": 1600000000,
+   "chapters": 0,
+   "file": "00301.m2ts",
+   "name": "LEGO® Star Wars®: The Padawan Menace",
+   "seg_order": [],
+   "audio_langs": [
+    "eng"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4"
+   }
+  },
+  {
+   "id": 4,
+   "secs": 135,
+   "bytes": 626000000,
+   "chapters": 0,
+   "file": "00302.m2ts",
+   "name": "LEGO® Star Wars®: The Padawan Menace",
+   "seg_order": [],
+   "audio_langs": [
+    "eng"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4"
+   }
+  },
+  {
+   "id": 5,
+   "secs": 144,
+   "bytes": 669000000,
+   "chapters": 0,
+   "file": "00303.m2ts",
+   "name": "LEGO® Star Wars®: The Padawan Menace",
+   "seg_order": [],
+   "audio_langs": [
+    "eng"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4"
+   }
+  },
+  {
+   "id": 6,
+   "secs": 760,
+   "bytes": 535000000,
+   "chapters": 0,
+   "file": "00304.m2ts",
+   "name": "LEGO® Star Wars®: The Padawan Menace",
+   "seg_order": [],
+   "audio_langs": [
+    "eng"
+   ],
+   "video": {
+    "w": 720,
+    "h": 480,
+    "codec": "Mpeg2"
+   }
+  }
+ ],
+ "expected": {
+  "kind": "movie",
+  "titles": [
+   0
+  ],
+  "notes": "A 22-minute special: title 0 is the program (5.9 GB, 6 chapters, HD); the rest are extras up to 12:40. 1.1.0 skipped it as having no feature."
+ }
+}

@@ -17,7 +17,7 @@ def smb_password_saved():
 
 # Linux package names (Debian/Ubuntu) for the tools Homebrew installs on a Mac
 APT = {"mkvtoolnix": "mkvtoolnix", "ddrescue": "gddrescue", "ffmpeg": "ffmpeg", "secret-tool": "libsecret-tools",
-       "notify-send": "libnotify-bin", "udisksctl": "udisks2", "eject": "eject"}
+       "notify-send": "libnotify-bin", "udisksctl": "udisks2", "eject": "eject", "faketime": "faketime"}
 
 def apt_hint(pkgs):
     return "sudo apt install " + " ".join(pkgs)
@@ -46,6 +46,11 @@ def check_items():
                       "fix": ("Set MAKEMKV_KEY on the container to your key (or the free beta key), then restart it."
                               if host.CONTAINER else
                               "Open MakeMKV and enter a key (Help, then Register). The free beta key works too.")})
+    else:
+        from . import mkvkey
+        k = mkvkey.setup_item()
+        if k and os.access(config.MKV, os.X_OK):
+            items.append(dict(k, id="makemkv_key", label="MakeMKV registration", brew=""))
     # Optional tools: missing ones are a warning, not a blocker. Each says what is skipped without it.
     def optional(id_, label, ok, exe, what, brew, url, used=True):
         if ok: st, fix = "ok", ""
@@ -64,6 +69,11 @@ def check_items():
              "Without it, recovery tier 4 (salvage) is skipped. Install it with Homebrew, or download the ffmpeg "
              f"program and put it in {os.path.join(config.DATA, 'tools', 'bin')}.", "ffmpeg", config.FFMPEG_URL,
              used=recovery.rcb("tier4", True))
+    if host.LINUX and not host.CONTAINER:
+        from . import mkvkey
+        optional("faketime", "faketime", bool(mkvkey.faketime()), mkvkey.faketime() or "faketime",
+                 "Without it, you hear that MakeMKV's key has expired only once it has, not a week before.",
+                 "faketime", "", used=os.access(config.MKV, os.X_OK))
     if config.APP_EXEC and app_location_problem():
         items.append({"id": "app_location", "label": "disc-autorip location", "status": "missing", "brew": "",
                       "detail": app_bundle_path(), "fix": app_location_problem()})
@@ -75,11 +85,19 @@ def check_items():
             add("drive_read", "Direct drive access (tier 3)", os.access(dev, os.R_OK), dev,
                 host.raw_access_fix(dev), needed=recovery.rcb("tier3", True))
         if host.CONTAINER:
-            if recovery.rcb("tier3", True):
+            from . import addon
+            if addon.ADDON:
+                warn = addon.storage_warning(library.lib_root() if library.lib_mode() == "folder" else "",
+                                             config.path("general", "staging_dir"))
+                items.append({"id": "storage", "label": "Where rips are kept", "status": "warn" if warn else "ok",
+                              "detail": warn or "not on Home Assistant's small internal storage", "fix": addon.STORAGE_FIX if warn else "",
+                              "brew": ""})
+            if recovery.rcb("tier3", True) and not addon.ADDON:     # nothing an add-on user could change
                 fuse = os.path.exists("/dev/fuse")
                 optional("fuse", "Disc-image mounting (/dev/fuse)", fuse, "/dev/fuse",
-                         "Recovery tier 3 reads its disc image through FUSE. Give the container /dev/fuse and the "
-                         "SYS_ADMIN capability (see docs/docker.md), or tier 3 is skipped.", "", "")
+                         "Without it, recovery tier 3 has MakeMKV read the disc image as an ISO file: fine for "
+                         "DVDs, and for Blu-rays whose keys MakeMKV knows. To mount Blu-ray images too, give the "
+                         "container /dev/fuse and the SYS_ADMIN capability (see docs/docker.md).", "", "")
         else:
             add("secret_tool", "Keyring tool (secret-tool)", bool(shutil.which("secret-tool")), "",
                 "Saves passwords and tokens in your desktop keyring.", "secret-tool",
@@ -126,6 +144,15 @@ def check_items():
     if tmdb.tmdb_enabled():
         add("tmdb_key", "TMDB key in keychain", bool(config.keychain(config.c("tmdb", "token_keychain_service") or "tmdb-token")), "",
             "Save a TMDB API key (free at themoviedb.org) in the settings screen, or turn episode lookup off.")
+    from . import mediaservers
+    for sec, label, svc_key, dflt, what in (("plex", "Plex token", "token_keychain_service", "plex-token", "Plex token"),
+                                            ("emby", "Emby API key", "api_key_keychain_service", "emby-api-key", "Emby API key")):
+        if config.cb(sec, "enabled", False):
+            add(f"{sec}_key", f"{label} in keychain", bool(config.keychain(config.c(sec, svc_key) or dflt)), "",
+                f"Save the {what} in the settings screen (Library, Tell Plex, Emby or Kodi about new rips).")
+    if config.cb("kodi", "enabled", False) and config.c("kodi", "user"):
+        add("kodi_password", "Kodi password in keychain", bool(mediaservers.kodi_password()), "",
+            "Save Kodi's web server password in the settings screen (Library, Tell Plex, Emby or Kodi about new rips).")
     if detect.jellyfin_enabled():
         add("jellyfin_key", "Jellyfin API key in keychain", bool(detect.jellyfin_key()), "",
             "Create an API key in Jellyfin (Dashboard, API Keys) and save it in the settings screen.")

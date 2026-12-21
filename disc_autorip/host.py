@@ -2,7 +2,7 @@
 background job. The macOS code stays where it was; callers branch on host.LINUX.
 
 DISC_AUTORIP_PLATFORM=linux|darwin overrides the detection (the tests run both sets of code on one machine)."""
-import fcntl, os, re, shutil, subprocess, sys, time
+import fcntl, os, re, shutil, stat, subprocess, sys, time
 from . import config
 
 PLATFORM = (os.environ.get("DISC_AUTORIP_PLATFORM") or ("darwin" if sys.platform == "darwin" else "linux")).lower()
@@ -34,6 +34,75 @@ def device():
     except OSError:
         pass
     return "/dev/sr0"
+
+DEV_DIR = "/dev"
+
+def _devnum(sysdir):
+    """(major, minor) from a sysfs device folder's dev file ("11:0"), or None."""
+    try: ma, mi = _read(os.path.join(sysdir, "dev")).split(":")
+    except (OSError, ValueError, AttributeError): return None
+    return int(ma), int(mi)
+
+_NODE_FAILED = set()
+
+def _node_ok(path, kind, num):
+    try: st = os.stat(path)
+    except OSError: return False
+    return os.major(st.st_rdev) == num[0] and os.minor(st.st_rdev) == num[1] and stat.S_IFMT(st.st_mode) == kind
+
+def _make_node(path, kind, num, log):
+    if _node_ok(path, kind, num): return False
+    try: os.remove(path)                                # left over from a drive that has gone; numbers changed
+    except FileNotFoundError: pass
+    except OSError: return False
+    try:
+        import grp
+        gid = grp.getgrnam("cdrom").gr_gid
+    except (KeyError, ImportError): gid = 0
+    try:
+        os.mknod(path, kind | 0o660, os.makedev(*num)); os.chown(path, 0, gid)
+    except OSError as e:
+        if path not in _NODE_FAILED:                    # said once, not every minute
+            _NODE_FAILED.add(path)
+            log(f"couldn't create {path} for a drive plugged in after the start ({e.strerror})")
+        return False
+    _NODE_FAILED.discard(path)
+    return True
+
+def make_drive_nodes(log=None):
+    """In a container: a drive plugged in after the start shows in /sys (the host's, read-only) but has no file in
+    the container's /dev. Create /dev/srN and its /dev/sgM, from the numbers /sys gives. Only optical drives and
+    their own SCSI generic devices: the Home Assistant add-on can open only the paths in its devices: list, which
+    the Supervisor allows as they appear. Needs root and CAP_MKNOD (the add-on asks for it). Returns what was made."""
+    log = log or config.log
+    if not CONTAINER or os.geteuid() != 0: return []
+    made = []
+    for name, kind, num in drive_devices():
+        if _make_node(os.path.join(DEV_DIR, name), kind, num, log): made.append(name)
+    if made: log("drive plugged in: created " + ", ".join("/dev/" + m for m in made))
+    return made
+
+def drive_devices():
+    """[(name, S_IFBLK or S_IFCHR, (major, minor))] for every optical drive /sys shows and its own sg device."""
+    out = []
+    try: names = sorted(n for n in os.listdir(SYS_BLOCK) if re.match(r"^sr\d+$", n))
+    except OSError: return []
+    for n in names:
+        num = _devnum(os.path.join(SYS_BLOCK, n))
+        if num: out.append((n, stat.S_IFBLK, num))
+        sg_dir = os.path.join(SYS_BLOCK, n, "device", "scsi_generic")
+        try: sgs = sorted(g for g in os.listdir(sg_dir) if re.match(r"^sg\d+$", g))
+        except OSError: sgs = []
+        for g in sgs:
+            num = _devnum(os.path.join(sg_dir, g))
+            if num: out.append((g, stat.S_IFCHR, num))
+    return out
+
+def drives_without_a_device_file():
+    """In a container: drives /sys shows whose /dev file is missing or stale, as ["sr0 11:0", "sg1 21:1"]."""
+    if not CONTAINER: return []
+    return [f"{n} {num[0]}:{num[1]}" for n, kind, num in drive_devices()
+            if not _node_ok(os.path.join(DEV_DIR, n), kind, num)]
 
 def _drive_ioctl(dev):
     """CDROM_DRIVE_STATUS without spinning the disc up. None if the drive can't be opened."""

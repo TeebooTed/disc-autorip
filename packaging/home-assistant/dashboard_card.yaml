@@ -1,0 +1,108 @@
+# Disc Autorip dashboard card. In a dashboard: Edit, Add card, Manual, and paste this.
+# Uses only Home Assistant's own cards. The entity ids are the ones Home Assistant normally gives the Disc Autorip
+# device; if yours differ (Settings, Devices & services, MQTT, Disc Autorip), change them here.
+type: vertical-stack
+cards:
+  - type: tile
+    entity: sensor.disc_autorip_status
+    name: Disc Autorip
+    icon: mdi:disc-player
+    vertical: false
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: binary_sensor.disc_autorip_ripping
+        state: "on"
+    card:
+      type: vertical-stack
+      cards:
+        - type: gauge
+          entity: sensor.disc_autorip_progress
+          name: Progress
+          min: 0
+          max: 100
+        - type: entities
+          entities:
+            - sensor.disc_autorip_disc
+            - sensor.disc_autorip_stage
+            - sensor.disc_autorip_time_left
+            - sensor.disc_autorip_recovery_tier
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: sensor.disc_autorip_waiting_for_you
+        state_not: none
+    card:
+      type: vertical-stack
+      cards:
+        - type: markdown
+          title: Waiting for you
+          content: |
+            {% set w = states.sensor.disc_autorip_waiting_for_you.attributes -%}
+            **{{ w.question }}** {{ w.name or w.label }}{% if w.reason %} ({{ w.reason }}){% endif %}
+            {%- if w.in_drive %}. It's in the drive and isn't read again until you answer.{% endif %}
+
+            {% for c in w.candidates or [] -%}
+            - {{ c.text }}{% if c.chapters %}, {{ c.chapters }} chapters{% endif %}{% if c.gb %}, {{ c.gb }} GB{% endif %}
+            {% endfor %}
+            {% if w.matches %}In the library: {{ w.matches | join(', ') }}{% endif %}
+
+            {{ w.how }}
+        - type: conditional
+          conditions:
+            - condition: state
+              entity: sensor.disc_autorip_waiting_for_you
+              state_not: none
+            - condition: state
+              entity: select.disc_autorip_movie_title
+              state_not: unavailable
+          card:
+            type: entities
+            entities:
+              - select.disc_autorip_movie_title
+              - text.disc_autorip_disc_name
+  - type: conditional
+    conditions:
+      - condition: numeric_state
+        entity: sensor.disc_autorip_needs_attention
+        above: 1
+    card:
+      type: markdown
+      title: Other discs that need you
+      content: |
+        {% for d in state_attr('sensor.disc_autorip_needs_attention', 'discs') or [] -%}
+        - **{{ d.name or d.label }}**: {{ d.reason or (d.result | replace('-', ' ')) }}
+        {% endfor %}
+        Put one back in, or name it in Disc Autorip's settings screen.
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: sensor.disc_autorip_upgrade_question
+        state_not: none
+    card:
+      type: entities
+      title: Upgrade question
+      entities:
+        - sensor.disc_autorip_upgrade_question
+        - button.disc_autorip_upgrade
+        - button.disc_autorip_keep_library_copy
+  - type: conditional
+    conditions:
+      - condition: numeric_state
+        entity: sensor.disc_autorip_needs_recovery
+        above: 0
+    card:
+      type: markdown
+      title: Waiting for recovery
+      content: |
+        {% for d in state_attr('sensor.disc_autorip_needs_recovery', 'discs') or [] -%}
+        - **{{ d.name or d.label }}**
+        {% endfor %}
+        Put these back in, or switch Recovery mode to full.
+  - type: entities
+    entities:
+      - switch.disc_autorip_rip_discs_automatically
+      - select.disc_autorip_recovery_mode
+      - sensor.disc_autorip_last_result
+      - sensor.disc_autorip_makemkv_key
+      - button.disc_autorip_eject

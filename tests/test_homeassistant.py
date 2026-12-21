@@ -214,6 +214,146 @@ class Commands(Base):
         self.assertEqual(read_json(self.i.state), before)
 
 
+
+CANDS = [{"id": 11, "minutes": 116.3, "length": "1h 56m", "order_score": 0, "playlist": "00800.mpls", "chapters": 24,
+          "gb": 31.2, "segments": 40, "audio": ["English", "French"]},
+         {"id": 14, "minutes": 116.3, "length": "1h 56m", "order_score": 0, "playlist": "00801.mpls", "chapters": 24,
+          "gb": 31.2, "segments": 40, "audio": ["English"]},
+         {"id": 12, "minutes": 116.4, "length": "1h 56m", "order_score": 3, "playlist": "00802.mpls", "chapters": 24,
+          "gb": 31.3, "segments": 40, "audio": ["English"]}]
+CARS = "CARS|Cars|16|6980|187000000000"
+
+
+class Waiting(Base):
+    """A disc that waits for a title or a name: shown in Home Assistant, and answered from it (Dale, rc2: CARS)."""
+    def needs_title(self, in_tray=True):
+        self.state({CARS: {"result": "needs-title", "when": "2026-12-18T23:30:00", "candidates": CANDS, "name": "Cars",
+                           "reason": "3 titles look like the movie"},
+                    FP2: {"result": "ripped", "when": "2026-12-01T10:00:00"}})
+        if in_tray:
+            os.makedirs(self.A.pkg.config.STATE_DIR, exist_ok=True)
+            write(os.path.join(self.A.pkg.config.STATE_DIR, "in-tray-seen.json"), json.dumps({"fp": CARS, "sig": "x", "t": 1}))
+
+    def test_waiting_sensor_and_title_choices(self):
+        self.needs_title()
+        with mock.patch.object(self.S, "drive_status", lambda: "disc"):
+            b, c = self.bridge(); b.publish_state(force=True)
+        s = c.last("disc_autorip/test_node/state")
+        self.assertEqual(s["waiting"], "Which title is the movie? Cars (3 titles look like the movie)")
+        self.assertEqual((s["title_pick"], s["name_guess"]), ("none", "Cars"))
+        w = c.last("disc_autorip/test_node/attributes/waiting")
+        self.assertTrue(w["in_drive"]); self.assertEqual(w["id"], self.ha.qid(CARS))
+        self.assertEqual(w["candidates"][0]["text"], "Title 11: 1h 56m, 00800.mpls, English, French, plays in order")
+        self.assertEqual(w["candidates"][2]["text"], "Title 12: 1h 56m, 00802.mpls, English, jumps back 3×")
+        sel = c.last("homeassistant/select/test_node/movie_title/config")
+        self.assertEqual(sel["options"], ["none"] + [x["text"] for x in w["candidates"]])
+        self.assertEqual(sel["command_topic"], "disc_autorip/test_node/set/title")
+        txt = c.last("homeassistant/text/test_node/disc_name/config")
+        self.assertEqual(txt["command_topic"], "disc_autorip/test_node/set/name")
+
+    def test_title_options_follow_the_waiting_disc(self):
+        b, c = self.bridge(); b.publish_state(force=True)
+        self.assertEqual(c.last("homeassistant/select/test_node/movie_title/config")["options"], ["none"])
+        self.assertEqual(c.last("disc_autorip/test_node/state")["waiting"], "none")
+        self.needs_title(); b.publish_state()
+        self.assertEqual(len(c.last("homeassistant/select/test_node/movie_title/config")["options"]), 4)
+        self.state({}); b.publish_state()
+        self.assertEqual(c.last("homeassistant/select/test_node/movie_title/config")["options"], ["none"])
+
+    def overrides(self):
+        return {o["key"]: o["value"] for o in self.S.read_overrides()}
+
+    def test_picking_a_title_saves_it_for_this_disc_and_reads_it_again(self):
+        self.needs_title(); b, c = self.bridge(); b.publish_state(force=True)
+        opt = c.last("homeassistant/select/test_node/movie_title/config")["options"][2]
+        b.on_message("disc_autorip/test_node/set/title", opt.encode())
+        self.assertEqual(self.overrides(), {"fp:" + CARS: "Cars | title=14"})
+        self.assertNotIn(CARS, read_json(self.i.state))                 # read again at the next poll
+        b.on_message("disc_autorip/test_node/set/title", b"none")         # HA showing the select's reset: nothing
+
+    def test_naming_a_disc_keeps_the_picked_title(self):
+        self.needs_title(); b, _ = self.bridge()
+        b.on_message("disc_autorip/test_node/set/title", b"Title 12: 1h 56m, 00802.mpls, English, jumps back 3\xc3\x97")
+        self.assertEqual(self.overrides(), {"fp:" + CARS: "Cars | title=12"})
+        self.needs_title()                                               # asked again (say the rip failed)
+        b.on_message("disc_autorip/test_node/set/name", "Cars (2006)".encode())
+        self.assertEqual(self.overrides(), {"fp:" + CARS: "Cars (2006) | title=12"})
+
+    def test_a_name_for_a_disc_without_one(self):
+        self.state({"DVD_VIDEO|": {"result": "no-name", "when": "2026-12-18T23:30:00", "reason": "no title on the disc"}})
+        b, c = self.bridge(); b.publish_state(force=True)
+        self.assertEqual(c.last("disc_autorip/test_node/state")["waiting"], "Needs a name DVD_VIDEO (no title on the disc)")
+        self.assertEqual(c.last("homeassistant/select/test_node/movie_title/config")["options"], ["none"])
+        b.on_message("disc_autorip/test_node/set/name", b"The Iron Giant (1999)")
+        self.assertEqual(self.overrides(), {"fp:DVD_VIDEO|": "The Iron Giant (1999)"})
+        b.on_message("disc_autorip/test_node/set/name", b"bad | name")   # refused, nothing saved
+        self.assertEqual(self.overrides(), {"fp:DVD_VIDEO|": "The Iron Giant (1999)"})
+
+    def test_an_rc2_record_without_a_name_uses_the_discs_own(self):
+        # Dale, 0007 review: rc2 kept no "name" in a needs-title record, so every Rip title answer said "Give the
+        # disc a name first".
+        self.state({CARS: {"result": "needs-title", "when": "2026-12-18T23:30:00",
+                           "candidates": [{"id": c["id"], "minutes": c["minutes"], "order_score": c["order_score"]}
+                                          for c in CANDS]}})
+        b, c = self.bridge(); b.publish_state(force=True)
+        self.assertEqual(c.last("disc_autorip/test_node/state")["name_guess"], "Cars")
+        b.on_message("disc_autorip/action", f"DAR_TITLE_{self.ha.qid(CARS)}_14".encode())
+        self.assertEqual(self.overrides(), {"fp:" + CARS: "Cars | title=14"})
+        self.state({"MY_FILM||3|6000|1": {"result": "needs-title", "when": "2026-12-18T23:30:00",
+                                          "candidates": [{"id": 1, "minutes": 100, "order_score": 0}]}})
+        self.assertEqual(self.S.answer_disc("MY_FILM||3|6000|1", title_number=1)[0], True)   # the label, then
+        self.assertEqual(self.overrides()["fp:MY_FILM||3|6000|1"], "My Film | title=1")
+        self.state({"DVD_VIDEO||3|6000|1": {"result": "needs-title", "when": "2026-12-18T23:30:00",
+                                            "candidates": [{"id": 1, "minutes": 100, "order_score": 0}]}})
+        ok, msg = self.S.answer_disc("DVD_VIDEO||3|6000|1", title_number=1)               # nothing to go on: ask
+        self.assertFalse(ok); self.assertIn("name", msg)
+
+    def test_a_tv_disc_is_never_named_as_a_movie(self):
+        # Dale, 0007 review: with unnamed_tv = ask, a TV disc's needs-name went through the movie naming.
+        fp = "INUYASHA_S1_D3|Inuyasha|7|1400|1"
+        for rec in ({"result": "needs-name", "when": "2026-12-18T23:30:00", "kind": "tv", "reason": "7 episodes"},
+                    {"result": "needs-name", "when": "2026-12-18T23:30:00"}):          # as rc2 recorded it
+            self.state({fp: rec})
+            b, c = self.bridge(); b.publish_state(force=True)
+            self.assertTrue(c.last("disc_autorip/test_node/state")["waiting"].startswith("Which show is it?"))
+            w = c.last("disc_autorip/test_node/attributes/waiting")
+            self.assertEqual(w["kind"], "tv"); self.assertIn("settings screen", w["how"])
+            b.on_message("disc_autorip/test_node/set/name", b"Inuyasha")
+            ok, msg = self.S.answer_disc(fp, name="Inuyasha")
+            self.assertFalse(ok); self.assertIn("TV disc", msg)
+            self.assertEqual(self.overrides(), {}); self.assertIn(fp, read_json(self.i.state))
+            self.assertEqual(c.last("disc_autorip/test_node/event/notification")["title"], "Disc not named")
+        # a movie needs-name (a numbered film of a series) is still a movie, in rc2's records too
+        self.state({"HARRYPOTTER3||1|8000|1": {"result": "needs-name", "when": "2026-12-18T23:30:00",
+                                               "series": ["Harry Potter 2"]}})
+        self.assertTrue(self.S.answer_disc("HARRYPOTTER3||1|8000|1", name="Harry Potter and the Prisoner of Azkaban (2004)")[0])
+
+    def test_a_title_from_the_phone(self):
+        self.needs_title(); b, _ = self.bridge()
+        b.on_message("disc_autorip/action", f"DAR_TITLE_{self.ha.qid(CARS)}_11".encode())
+        self.assertEqual(self.overrides(), {"fp:" + CARS: "Cars | title=11"})
+        self.needs_title()
+        for bad in (f"DAR_TITLE_{self.ha.qid(CARS)}_99", f"DAR_TITLE_{self.ha.qid(CARS)}", f"DAR_KEEP_{self.ha.qid(CARS)}_11"):
+            b.on_message("disc_autorip/action", bad.encode())
+        self.assertEqual(self.overrides(), {"fp:" + CARS: "Cars | title=11"})
+        self.assertIn(CARS, read_json(self.i.state))                    # title 99 isn't on the disc
+
+    def test_the_question_has_title_buttons(self):
+        self.needs_title(); b, c = self.bridge()
+        b.notification_event("Which title is the movie?", "Cars: ...", ["name"], CARS, False)
+        e = c.last("disc_autorip/test_node/event/notification")
+        q = self.ha.qid(CARS)
+        self.assertEqual(e["actions"], [{"action": f"DAR_TITLE_{q}_11", "title": "Rip title 11 (1h 56m)"},
+                                        {"action": f"DAR_TITLE_{q}_14", "title": "Rip title 14 (1h 56m)"}])
+        self.assertEqual((e["event_type"], e["url"]), ("attention", ""))     # no add-on page outside the add-on
+
+    def test_the_add_on_page_is_opened_on_tap(self):
+        b, c = self.bridge()
+        with mock.patch.object(self.ha, "_addon", lambda: True), \
+             mock.patch.object(self.A.pkg.addon, "supervisor", lambda p: {"slug": "a0d7b954_disc_autorip", "ingress": True}):
+            b.notification_event("t", "m", [], "", False)
+        self.assertEqual(c.last("disc_autorip/test_node/event/notification")["url"], "/hassio/ingress/a0d7b954_disc_autorip")
+
 class Events(Base):
     extra = MQTT_ON.format(port=1883) + "[notify]\nenabled = true\nlocal_chime = false\n"
 
@@ -319,6 +459,64 @@ class Off(Base):
         self.assertIn("mqtt.host", errs)
 
 
+class Extras(Base):
+    """The update entity (not in the add-on), the MakeMKV key sensor, and a notification's kind."""
+    def test_update_entity_from_the_daily_check(self):
+        t = self.ha.Topics(self.ha.settings())
+        d = self.ha.discovery(t)
+        up = d["homeassistant/update/test_node/update/config"]
+        self.assertIsNone(up["name"]); self.assertNotIn("command_topic", up)       # shown, installed by hand
+        self.assertEqual(up["state_topic"], "disc_autorip/test_node/attributes/update")
+        A = self.A.pkg
+        self.assertEqual(self.ha.update_payload()["latest_version"], A.config.__version__)   # never checked yet
+        A.config.save_json_atomic(A.updates.CACHE, {"t": 0, "repo": "TeebooTed/disc-autorip",
+                                                    "release": {"tag": "v9.0.0", "url": "https://example.invalid/r"}})
+        b, c = self.bridge(); b.publish_state(force=True)
+        u = c.last("disc_autorip/test_node/attributes/update")
+        self.assertEqual((u["installed_version"], u["latest_version"], u["release_url"]),
+                         (A.config.__version__, "9.0.0", "https://example.invalid/r"))
+        self.assertIn("release_summary", u)
+        with mock.patch("urllib.request.urlopen", side_effect=AssertionError("the bridge never goes online")):
+            self.ha.update_payload()
+        with mock.patch.object(A.addon, "ADDON", True):                         # Home Assistant lists those itself
+            self.assertNotIn("homeassistant/update/test_node/update/config", self.ha.discovery(t))
+            self.assertNotIn("update", self.ha.snapshot()[1])
+
+    def test_makemkv_key_sensor(self):
+        A = self.A.pkg
+        A.config.save_json_atomic(A.mkvkey.STATE, {"status": "expiring", "expires": "31 January 2027", "checked": 5})
+        b, c = self.bridge(); b.publish_state(force=True)
+        self.assertEqual(c.last("disc_autorip/test_node/state")["key"], "expiring")
+        self.assertEqual(c.last("disc_autorip/test_node/attributes/key")["expires"], "31 January 2027")
+        cfg = self.ha.discovery(self.ha.Topics(self.ha.settings()))["homeassistant/sensor/test_node/makemkv_key/config"]
+        self.assertIn("expiring", cfg["options"]); self.assertEqual(cfg["entity_category"], "diagnostic")
+
+    def test_a_notification_can_say_it_needs_attention(self):
+        self.ha.queue_notification("MakeMKV key expires soon", "...", kind="attention")
+        self.ha.queue_notification("Disc finished", "...")
+        b, c = self.bridge(); b.tick()
+        kinds = [e["event_type"] for e in c.all("disc_autorip/test_node/event/notification")]
+        self.assertEqual(sorted(kinds), ["attention", "info"])
+
+
+class DashboardCard(Base):
+    """Every entity the sample card names is one the device has, under the id Home Assistant gives it."""
+    def test_entities_exist(self):
+        try: import yaml
+        except ImportError: self.skipTest("PyYAML is not installed")
+        import re
+        here = os.path.dirname(os.path.abspath(__file__))
+        with open(os.path.join(here, "..", "packaging", "home-assistant", "dashboard_card.yaml")) as f:
+            text = f.read()
+        yaml.safe_load(text)
+        slug = lambda name: re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+        known = {f"{comp}.disc_autorip_{slug(cfg['name'])}" for comp, _o, cfg in self.ha.entities(self.ha.Topics(self.ha.settings()))
+                 if cfg.get("name")}
+        used = set(re.findall(r"\b(?:sensor|binary_sensor|switch|select|button|event)\.disc_autorip_[a-z0-9_]+", text))
+        self.assertTrue(used)
+        self.assertEqual(used - known, set())
+
+
 class Packets(unittest.TestCase):
     def setUp(self):
         from disc_autorip import mqtt
@@ -342,6 +540,53 @@ class Packets(unittest.TestCase):
         self.assertFalse(tm("a/+", "a/b/c")); self.assertFalse(tm("a/b/c", "a/b"))
 
 
+
+class KeepaliveWhilePublishing(unittest.TestCase):
+    """Dale, rc2: during a rip the bridge publishes QoS 0 progress every few seconds. A QoS 0 publish gets no reply,
+    so the client never pinged (it had just sent something) and closed a healthy connection after 1.5 keepalives,
+    every 90 seconds. A broker that answers only pings must keep the connection up however much is published."""
+    def broker(self):
+        import socket
+        srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(1); self.addCleanup(srv.close)
+        self.pings = 0
+        def serve():
+            conn, _ = srv.accept()
+            with conn:
+                buf = b""
+                def packet():
+                    nonlocal buf
+                    while True:
+                        if len(buf) >= 2:
+                            n, mult, i = 0, 1, 1
+                            while i < len(buf):
+                                b = buf[i]; n += (b & 127) * mult; mult *= 128; i += 1
+                                if not b & 128: break
+                            else: i = None
+                            if i and len(buf) >= i + n:
+                                p, buf = buf[:i + n], buf[i + n:]; return p
+                        d = conn.recv(4096)
+                        if not d: return None
+                        buf += d
+                first = packet()
+                if not first or first[0] >> 4 != 1: return
+                conn.sendall(bytes([0x20, 2, 0, 0]))                    # CONNACK
+                while True:
+                    p = packet()
+                    if p is None or p[0] >> 4 == 14: return             # closed, or DISCONNECT
+                    if p[0] >> 4 == 12: self.pings += 1; conn.sendall(bytes([0xD0, 0]))   # PINGREQ -> PINGRESP
+        threading.Thread(target=serve, daemon=True).start()
+        return srv.getsockname()[1]
+
+    def test_steady_qos0_publishing_doesnt_drop_the_connection(self):
+        from disc_autorip import mqtt
+        c = mqtt.Client("127.0.0.1", self.broker(), "k", keepalive=2, timeout=5).connect()
+        end = time.monotonic() + 2 * 1.5 * 2                           # twice the point where it used to drop
+        while time.monotonic() < end:
+            c.publish("disc_autorip/test_node/state", '{"pct": 42}')
+            c.loop(0.2)                                                 # raised "the broker stopped answering"
+        c.disconnect()
+        self.assertGreaterEqual(self.pings, 2)
+
 class Blueprint(unittest.TestCase):
     """The phone blueprint matches what the bridge sends: the action ids it forwards, the topic, the attributes."""
     def setUp(self):
@@ -357,7 +602,11 @@ class Blueprint(unittest.TestCase):
     def test_shape(self):
         bp = self.bp
         self.assertEqual(bp["blueprint"]["domain"], "automation")
-        self.assertEqual(set(bp["blueprint"]["input"]), {"notification_entity", "notify_service", "action_topic"})
+        self.assertEqual(set(bp["blueprint"]["input"]), {"notification_entity", "notify_service", "action_topic", "kinds",
+                                                         "open_on_tap"})
+        opts = [o["value"] for o in bp["blueprint"]["input"]["kinds"]["selector"]["select"]["options"]]
+        self.assertEqual(opts, self.m.NOTIFY_TYPES if hasattr(self, "m") else ["info", "attention", "question"])
+        self.assertEqual(bp["blueprint"]["input"]["kinds"]["default"], opts)
         self.assertEqual(bp["blueprint"]["input"]["action_topic"]["default"], "disc_autorip/action")
         self.assertEqual(bp["triggers"][0]["entity_id"], ("input", "notification_entity"))
         self.assertEqual(bp["triggers"][1]["event_type"], "mobile_app_notification_action")
@@ -367,10 +616,33 @@ class Blueprint(unittest.TestCase):
         pat = re.search(r"match\('([^']+)'\)", self.text).group(1)
         for name in ("UPGRADE", "KEEP", "RIPAGAIN"):
             self.assertTrue(re.match(pat, f"DAR_{name}_0123456789ab"))
+            self.assertFalse(re.match(pat, f"DAR_{name}_0123456789ab_3"))
+        self.assertTrue(re.match(pat, "DAR_TITLE_0123456789ab_14"))
+        self.assertFalse(re.match(pat, "DAR_TITLE_0123456789ab"))
         self.assertFalse(re.match(pat, "DAR_DELETE_0123456789ab"))
         self.assertFalse(re.match(pat, "OTHER_ACTION"))
         for key in ("title", "message", "actions", "tag", "quiet"):
             self.assertIn(f"n.{key}", self.text)
+
+    def test_phone_data_template(self):
+        """The notification's data, rendered the way Home Assistant does (Jinja, then read back as a Python value)."""
+        try: import jinja2
+        except ImportError: self.skipTest("Jinja2 is not installed")
+        import ast
+        tpl = self.bp["actions"][0]["choose"][0]["sequence"][1]["data"]["data"]
+        env = jinja2.Environment()
+        n = {"tag": "disc-autorip-0123456789ab", "actions": [{"action": "DAR_KEEP_0123456789ab", "title": "Keep"}],
+             "quiet": True}
+        d = ast.literal_eval(env.from_string(tpl).render(n=n, open_on_tap=""))
+        self.assertEqual(d, {"tag": "disc-autorip-0123456789ab", "group": "disc-autorip", "actions": n["actions"],
+                             "push": {"interruption-level": "passive"}})
+        d = ast.literal_eval(env.from_string(tpl).render(n={}, open_on_tap="/lovelace/discs"))
+        self.assertEqual((d["url"], d["clickAction"], d["tag"], d["push"]), ("/lovelace/discs", "/lovelace/discs",
+                         "disc-autorip", {"interruption-level": "active"}))
+        d = ast.literal_eval(env.from_string(tpl).render(n={"url": "/hassio/ingress/x_disc_autorip"}, open_on_tap=""))
+        self.assertEqual(d["clickAction"], "/hassio/ingress/x_disc_autorip")         # the add-on's own page
+        d = ast.literal_eval(env.from_string(tpl).render(n={"url": "/hassio/ingress/x"}, open_on_tap="/lovelace/discs"))
+        self.assertEqual(d["url"], "/lovelace/discs")                                 # yours wins
 
 
 from _broker import Broker                             # noqa: E402
