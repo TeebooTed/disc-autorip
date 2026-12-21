@@ -160,6 +160,17 @@ class ClearStagedCopies(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertTrue(os.path.exists(staged))
 
+    def test_maintenance_folders_are_left_for_maintenance(self):
+        """Overnight compression runs in its own process, without the rip lock: its folders stay, even empty."""
+        for d in ("compress", "archive", "recovery", "archive/Some Disc"):
+            os.makedirs(os.path.join(self.T, "st", d), exist_ok=True)
+        os.makedirs(os.path.join(self.T, "st", "Old Rip"))
+        result = self.A.staging.clear_staged_copies()
+        self.assertTrue(result["ok"], result)
+        for d in ("compress", "archive", "recovery", "archive/Some Disc"):
+            self.assertTrue(os.path.isdir(os.path.join(self.T, "st", d)), d)
+        self.assertFalse(os.path.isdir(os.path.join(self.T, "st", "Old Rip")))
+
     def test_already_empty_folder_is_removed(self):
         os.makedirs(os.path.join(self.T, "st", "Old Empty"))
         os.makedirs(os.path.join(self.T, "st", "recovery"))
@@ -168,6 +179,34 @@ class ClearStagedCopies(unittest.TestCase):
         self.assertFalse(os.path.isdir(os.path.join(self.T, "st", "Old Empty")))
         self.assertTrue(os.path.isdir(os.path.join(self.T, "st", "recovery")))
         self.assertTrue(os.path.isdir(os.path.join(self.T, "st")))
+
+    def test_settings_screen_preview_runs_as_a_job(self):
+        """The settings screen's buttons start a background job (hashing can take minutes) and show its report."""
+        import threading, time, urllib.request
+        import autorip_settings as S
+        data = b"verified-rip-bytes" * 100
+        staged = self.stage("The Matrix (1999)/title_t00.mkv", data)
+        self.record(self.dest("The Matrix (1999)/The Matrix (1999).mkv", data), data)
+        old = S.CONFIG; S.CONFIG = f"{self.T}/config.ini"
+        srv = S.Server(("127.0.0.1", 0), S.Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(lambda: (srv.shutdown(), srv.server_close(), setattr(S, "CONFIG", old)))
+        port = srv.server_address[1]
+        def call(path, body=None):
+            req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers={"X-Token": S.TOKEN,
+                                         "Content-Type": "application/json"},
+                                         data=None if body is None else json.dumps(body).encode())
+            with urllib.request.urlopen(req, timeout=30) as r: return json.loads(r.read())
+        r = call("/api/action", {"name": "clear_staged_preview"})
+        self.assertTrue(r["ok"]); self.assertIn("job", r)
+        for _ in range(120):
+            j = call(f"/api/job/{r['job']}")
+            if j["done"]: break
+            time.sleep(0.5)
+        self.assertEqual(j["rc"], 0, j["lines"])
+        self.assertIn("Would remove 1 file(s)", "\n".join(j["lines"]))
+        self.assertTrue(os.path.exists(staged))                       # a preview deletes nothing
+
 
 if __name__ == "__main__":
     unittest.main()

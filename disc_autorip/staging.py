@@ -262,16 +262,16 @@ def _match_destination(staged, size, known, rec, lib_by_size, lib_root, hash_cac
     return None, "no matching destination"
 
 def _empty_dirs(staging, dry_run):
-    """Remove empty staging subdirectories, never staging/ itself or staging/recovery/."""
+    """Remove empty staging subdirectories, never staging/ itself, staging/recovery/, or the compress/ and archive/
+    folders (overnight maintenance runs in its own process, without the rip lock, and may be about to use them)."""
     removed = []
     staging_real = _realpath(staging)
-    recovery = os.path.join(staging_real, "recovery")
     if not os.path.isdir(staging): return removed
     for dirpath, dirnames, filenames in os.walk(staging, topdown=False, followlinks=False):
         real = _realpath(dirpath)
         if real == staging_real: continue
-        if real == recovery or real.startswith(recovery + os.sep): continue
         if not _inside(real, staging_real): continue
+        if os.path.relpath(real, staging_real).split(os.sep)[0] in PROTECTED_TOP + SKIP_TOP: continue
         try:
             leftover = os.listdir(dirpath)
         except OSError:

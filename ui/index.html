@@ -1242,8 +1242,16 @@ async function clearStaged(preview) {
   previewBtn.disabled = clearBtn.disabled = true;
   try {
     const r = await api("/api/action", { name: preview ? "clear_staged_preview" : "clear_staged_copies" });
-    report.hidden = false; report.textContent = r.message || "";
-    toast(r.ok ? (preview ? "Preview ready" : "Staged copies cleared") : (r.error || r.message || "Couldn't clear staged copies"), r.ok ? "" : "bad");
+    if (!r.job) throw new Error(r.error || r.message || "Couldn't clear staged copies");
+    report.hidden = false; report.textContent = preview ? "Checking the staging folder…" : "Clearing staged copies…";
+    let j;
+    do {
+      await new Promise(res => setTimeout(res, 1000));
+      j = await api(`/api/job/${r.job}`);
+      if (j.lines.length) report.textContent = j.lines.join("\n");
+    } while (!j.done);
+    toast(j.rc === 0 ? (preview ? "Preview ready" : "Staged copies cleared") : (j.lines.slice(-1)[0] || "Couldn't clear staged copies"),
+          j.rc === 0 ? "" : "bad");
   } catch (e) { toast(e.message, "bad"); }
   previewBtn.disabled = clearBtn.disabled = false;
 }

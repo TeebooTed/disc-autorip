@@ -172,10 +172,33 @@ class Commands(Base):
         b, c = self.bridge()
         with mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, "Removed 1 file(s), 12 B.", "")) as run:
             b.on_message("disc_autorip/test_node/set/clear_staged_copies", b"PRESS")
+            b.clearing.join(10)
         self.assertEqual(run.call_args[0][0][-1], "--clear-staged-copies")
-        with mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, "Would remove 1 file(s), 12 B.", "")) as run:
+        b.tick()
+        ev = c.last("disc_autorip/test_node/event/notification")
+        self.assertEqual((ev["title"], ev["message"]), ("Clear staged copies", "Removed 1 file(s), 12 B."))
+        with mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 1, "The library is not reachable.", "")) as run:
             b.on_message("disc_autorip/test_node/set/clear_staged_copies", b"DRY")
+            b.clearing.join(10)
         self.assertEqual(run.call_args[0][0][-2:], ["--clear-staged-copies", "--dry-run"])
+        b.tick()
+        self.assertEqual(c.last("disc_autorip/test_node/event/notification")["title"], "Staged copies not cleared")
+
+    def test_clear_staged_copies_doesnt_hold_up_the_mqtt_loop(self):
+        """Hashing can take minutes; the bridge must keep answering the broker's keepalive meanwhile."""
+        b, c = self.bridge()
+        gate = threading.Event()
+        def slow(*a, **k):
+            gate.wait(10); return subprocess.CompletedProcess([], 0, "Removed 0 file(s), 0 B.", "")
+        with mock.patch("subprocess.run", side_effect=slow):
+            t0 = time.monotonic()
+            b.on_message("disc_autorip/test_node/set/clear_staged_copies", b"PRESS")
+            self.assertLess(time.monotonic() - t0, 2)                 # returned at once
+            self.assertTrue(b.clearing.is_alive())
+            b.on_message("disc_autorip/test_node/set/clear_staged_copies", b"PRESS")   # a second press: refused
+            gate.set(); b.clearing.join(10)
+        b.tick()
+        self.assertEqual(c.last("disc_autorip/test_node/event/notification")["title"], "Clear staged copies")
 
     def question(self):
         self.state({FP: {"result": "upgrade-question", "name": "Prisoner of Azkaban", "text": "Upgrade?",
