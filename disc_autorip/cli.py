@@ -2,7 +2,7 @@
 import argparse, json, os, re, sys
 import signal as _signal
 from . import (app, config, coverage, detect, diagnostics, discreport, drive, library, maintenance, permissions, recovery, run,
-               selftest, setup, tv)
+               selftest, setup, staging, tv)
 
 def set_recovery_mode(mode):
     """Write recovery.mode to config.ini (comments and other settings kept). Takes effect from the next disc."""
@@ -17,11 +17,15 @@ def main():
     ap.add_argument("--trigger", action="store_true"); ap.add_argument("--check", action="store_true")
     ap.add_argument("--dry-run-title"); ap.add_argument("--library"); ap.add_argument("--parse-info")
     ap.add_argument("--overrides")
-    ap.add_argument("--json", action="store_true", help="with --check: machine-readable output")
+    ap.add_argument("--json", action="store_true", help="with --check or --clear-staged-copies: machine-readable output")
     ap.add_argument("--install-agent", action="store_true", help="install and load the background job (LaunchAgent)")
     ap.add_argument("--uninstall-agent", action="store_true", help="unload and remove the background job")
     ap.add_argument("--build-hold", action="store_true", help="compile tools/hold_disc")
     ap.add_argument("--eject", action="store_true", help="eject the disc safely (not while a rip is running)")
+    ap.add_argument("--clear-staged-copies", action="store_true",
+                    help="delete leftover staging copies whose library files are verified (not while a rip is running)")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="with --clear-staged-copies: preview what would be removed, delete nothing")
     ap.add_argument("--selftest", action="store_true", help="try every part of the setup for real (no disc needed)")
     ap.add_argument("--no-notify", action="store_true", help="with --selftest: don't send a test notification")
     ap.add_argument("--diagnostics", action="store_true", help="write a zip of logs and settings, with personal details removed, for a bug report")
@@ -96,6 +100,8 @@ def main():
         from . import serve; sys.exit(serve.main())
     if a.check: sys.exit(setup.run_check(a.json))
     if a.eject: sys.exit(drive.manual_eject())
+    if a.clear_staged_copies: sys.exit(staging.run(dry_run=a.dry_run, as_json=a.json))
+    if a.dry_run: ap.error("--dry-run is only used with --clear-staged-copies")
     if a.selftest: sys.exit(selftest.selftest(send_notification=not a.no_notify, as_json=a.json))
     if a.diagnostics:
         zp = diagnostics.diagnostics()

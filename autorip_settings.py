@@ -746,10 +746,10 @@ def start_job(title, argv):
     def run():
         try:
             env = dict(os.environ, HOMEBREW_NO_AUTO_UPDATE="1", NONINTERACTIVE="1")
-            p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env, cwd=HERE)
-            for line in p.stdout:
-                job["lines"].append(line.rstrip()); del job["lines"][:-200]
-            job["rc"] = p.wait()
+            with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env, cwd=HERE) as p:
+                for line in p.stdout:
+                    job["lines"].append(line.rstrip()); del job["lines"][:-200]
+                job["rc"] = p.wait()
         except Exception as e:
             job["lines"].append(f"could not start: {e}"); job["rc"] = 1
         job["done"] = True
@@ -1031,6 +1031,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 rc, out = run_autorip("--eject", timeout=90)
                 return self._send(200 if rc == 0 else 422, {"ok": rc == 0, "message": out.splitlines()[-1] if out else "",
                                                              "drive": drive_status()})
+            if name in ("clear_staged_copies", "clear_staged_preview"):
+                # Hashing large files can take minutes: a background job, polled like the self-test.
+                if busy(): return self._send(409, {"ok": False, "error": BUSY_MSG, "message": BUSY_MSG})
+                preview = name == "clear_staged_preview"
+                argv = [PY, AUTORIP, "--clear-staged-copies"] + (["--dry-run"] if preview else [])
+                return self._send(200, {"ok": True, "job": start_job("Preview staged copies" if preview
+                                                                     else "Clear staged copies", argv)})
             if name == "diagnostics":
                 rc, out = run_autorip("--diagnostics", timeout=180)
                 m = re.search(r"(disc-autorip-diagnostics-\d{8}-\d{6}\.zip)", out)

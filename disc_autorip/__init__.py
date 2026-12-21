@@ -11,6 +11,7 @@ Modules, roughly in the order a disc goes through them:
   tracks       which audio and subtitle languages to keep
   tmdb         optional episode lookup
   library      the library folder or SMB share, verified copies, review cleanup
+  staging      leftover staging copies, cleared only after a verified library match
   progress     progress for the settings screen and menu-bar app
   notify       notifications (Mac, Home Assistant, menu-bar app hand-off)
   setup        --check and the background job

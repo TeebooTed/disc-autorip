@@ -18,7 +18,7 @@ never waits on the network: it only writes files the bridge reads.
   * Events: each finished disc (from state/history.jsonl) and each notification (state/ha_outbox/, written by
     notify.notify) become events that automations can trigger on.
 """
-import configparser, fcntl, hashlib, json, os, re, socket, subprocess, sys, time
+import configparser, fcntl, hashlib, json, os, re, socket, subprocess, sys, threading, time
 from . import config, host, mkvkey, mqtt
 
 LOCK = os.path.join(config.STATE_DIR, "mqtt.lock")
@@ -231,6 +231,9 @@ def entities(t, options=None):
         ("select", "recovery_mode", {"name": "Recovery mode", "state_topic": st, "value_template": v("mode"),
                                      "command_topic": t.set("mode"), "options": ["quick", "full"], "icon": "mdi:lifebuoy"}),
         ("button", "eject", {"name": "Eject", "command_topic": t.set("eject"), "payload_press": "PRESS", "icon": "mdi:eject"}),
+        ("button", "clear_staged_copies", {"name": "Clear staged copies", "command_topic": t.set("clear_staged_copies"),
+                                           "payload_press": "PRESS", "icon": "mdi:folder-remove-outline",
+                                           "entity_category": "config"}),
         ("button", "upgrade", {"name": "Upgrade", "command_topic": t.set("upgrade"), "payload_press": "PRESS",
                                "icon": "mdi:arrow-up-bold"}),
         ("button", "keep", {"name": "Keep library copy", "command_topic": t.set("keep"), "payload_press": "PRESS",
@@ -361,6 +364,7 @@ class Bridge:
         self.dirty = True
         self.options = [NO_DISC]
         self.url = None
+        self.clearing, self.cleared = None, None      # Clear staged copies: worker thread, (rc, output) when done
 
     def start(self):
         c, t = self.c, self.t
@@ -409,6 +413,20 @@ class Bridge:
             msg = (r.stdout or r.stderr).strip().splitlines()[-1:] or [""]
             config.log(f"Home Assistant: eject: {msg[0]}")
             if r.returncode != 0: self.notification_event("Disc not ejected", msg[0] or "Eject didn't work.", [], "", False)
+        elif what == "clear_staged_copies":
+            # Hashing large files can take minutes: run it beside the MQTT loop, which has to keep answering the
+            # broker's keepalive. tick() sends the result.
+            if self.clearing and self.clearing.is_alive(): raise ValueError("staged copies are already being cleared")
+            from . import setup
+            args = setup.launcher() + ["--clear-staged-copies"]
+            if text.upper() in ("DRY", "DRY-RUN", "PREVIEW"): args.append("--dry-run")
+            def work():
+                try:
+                    r = subprocess.run(args, capture_output=True, text=True, timeout=3600)
+                    self.cleared = (r.returncode, (r.stdout or r.stderr).strip())
+                except (OSError, subprocess.SubprocessError) as e:
+                    self.cleared = (1, f"Clear staged copies didn't finish: {e}")
+            self.clearing = threading.Thread(target=work, daemon=True); self.clearing.start()
         elif what in ("upgrade", "keep"):
             q = self.open_questions()
             if not q: raise ValueError("no open upgrade question")
@@ -562,8 +580,18 @@ class Bridge:
                  "minutes": e.get("minutes"), "disc_id": qid(e.get("fp", "")) if e.get("fp") else ""}))
             self.dirty = True
 
+    def send_cleared(self):
+        """The result of a Clear staged copies press, once its worker thread is done."""
+        done, self.cleared = self.cleared, None
+        if not done: return
+        rc, out = done
+        msg = out.splitlines()[0] if out else ("Cleared staged copies." if rc == 0 else "Clear staged copies didn't work.")
+        config.log(f"Home Assistant: clear staged copies: {msg}")
+        self.notification_event("Clear staged copies" if rc == 0 else "Staged copies not cleared",
+                                (out or msg)[:2000], [], "", False)
+
     def tick(self):
-        self.send_outbox(); self.send_finished()
+        self.send_outbox(); self.send_finished(); self.send_cleared()
         self.publish_state(force=False)
         self.dirty = False
 

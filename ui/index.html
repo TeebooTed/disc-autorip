@@ -486,6 +486,14 @@ details[open] > summary { margin-bottom: 12px; }
           <label class="field"><span>Keep free beyond each rip</span><div class="unit"><input type="number" data-id="general.staging_reserve_gb" min="0"><em>GB</em></div></label>
           <label class="switch"><input type="checkbox" role="switch" data-id="general.cleanup_staging"><span>Delete the staging copy once the library copy checks out</span></label>
           <label class="switch"><input type="checkbox" role="switch" data-id="general.eject_when_done"><span>Eject the disc when it's done</span></label>
+          <div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" id="staged-preview" title="Show which leftover staging copies match a verified library file. Nothing is deleted.">Preview staged copies</button>
+              <button type="button" id="staged-clear" title="Delete leftover staging copies only when the library copy exists and matches by size and SHA-256. Recovery images and a rip in progress are left alone.">Clear Staged Copies</button>
+            </div>
+            <p class="muted small">Removes leftover rips in the staging folder only after the copy in the library is verified. Recovery images stay. Nothing is deleted while a disc is being ripped, or if the library isn't reachable.</p>
+            <pre class="mono small" id="staged-report" hidden style="white-space:pre-wrap;margin:8px 0 0"></pre>
+          </div>
         </div>
       </details>
       <details id="jf-box">
@@ -1190,6 +1198,9 @@ function renderNow() {
   const pr = S.busy ? (S.progress || { stage: "Working" }) : null;
   const box = $("#now"); box.hidden = !pr;
   renderEject();
+  const previewBtn = $("#staged-preview"), clearBtn = $("#staged-clear");
+  if (previewBtn) previewBtn.disabled = !!S.busy;
+  if (clearBtn) clearBtn.disabled = !!S.busy;
   if (!pr) return;
   const c = TIER_COLOR[pr.tier] || "var(--laser)";
   box.style.setProperty("--c", c);
@@ -1224,6 +1235,28 @@ $("#eject").addEventListener("click", async () => {
   } catch (e) { toast(e.message, "bad"); }
   renderEject();
 });
+async function clearStaged(preview) {
+  const previewBtn = $("#staged-preview"), clearBtn = $("#staged-clear"), report = $("#staged-report");
+  if (S.busy) return toast("A rip is running. Try again after it finishes.", "bad");
+  if (!preview && !confirm("Delete leftover staging copies that match a verified library file? Recovery images are kept.")) return;
+  previewBtn.disabled = clearBtn.disabled = true;
+  try {
+    const r = await api("/api/action", { name: preview ? "clear_staged_preview" : "clear_staged_copies" });
+    if (!r.job) throw new Error(r.error || r.message || "Couldn't clear staged copies");
+    report.hidden = false; report.textContent = preview ? "Checking the staging folder…" : "Clearing staged copies…";
+    let j;
+    do {
+      await new Promise(res => setTimeout(res, 1000));
+      j = await api(`/api/job/${r.job}`);
+      if (j.lines.length) report.textContent = j.lines.join("\n");
+    } while (!j.done);
+    toast(j.rc === 0 ? (preview ? "Preview ready" : "Staged copies cleared") : (j.lines.slice(-1)[0] || "Couldn't clear staged copies"),
+          j.rc === 0 ? "" : "bad");
+  } catch (e) { toast(e.message, "bad"); }
+  previewBtn.disabled = clearBtn.disabled = false;
+}
+$("#staged-preview").addEventListener("click", () => clearStaged(true));
+$("#staged-clear").addEventListener("click", () => clearStaged(false));
 
 /* ---------- history ---------- */
 const STATUS_WORD = { clean: "clean", recovered: "recovered from a disc image", salvaged: "salvaged", failed: "failed" };
