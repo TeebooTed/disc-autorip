@@ -19,8 +19,7 @@ A report holds the disc's label and MakeMKV's name for it, and each title's leng
 order, audio languages and picture size. It has no video, file paths or drive serial numbers. `picked` is what that
 version chose. `picked` and `result` are only for reference; the test uses `expected`.
 
-`lego-star-wars-padawan-menace.json` was rebuilt from Dale's notes on a disc 1.1.0 skipped (a 22-minute special);
-segment orders weren't in the notes.
+`lego-star-wars-padawan-menace.json` is Dale's report for a disc 1.1.0 skipped: a 22-minute special with extras.
 
 `big-hero-6-synthetic.json` was made by hand from the v0.16 breakdown. It shows the format, and should be replaced by
 a real report.
