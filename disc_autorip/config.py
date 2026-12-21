@@ -2,7 +2,7 @@
 import configparser, contextlib, datetime, fcntl, glob, json, os, re, shutil, subprocess, threading
 from . import host
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))       # the program: autorip.py, ui/, tools/hold_disc.c
 
 def data_dir():

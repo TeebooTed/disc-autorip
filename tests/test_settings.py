@@ -32,6 +32,10 @@ class UpdateIni(unittest.TestCase):
         lines = out.splitlines()
         self.assertLess(lines.index("unnamed_tv = ask"), lines.index("[recovery]"))
 
+    def test_empty_value_gets_its_space(self):
+        out = S.update_ini("[mqtt]\nhost =\nport=1883\n", {("mqtt", "host"): "core-mosquitto", ("mqtt", "port"): "1884"})
+        self.assertEqual(out.splitlines()[1:], ["host = core-mosquitto", "port=1884"])   # existing style kept
+
     def test_adds_missing_section(self):
         out = S.update_ini(SAMPLE, {("agent", "label"): "local.x"})
         self.assertTrue(out.rstrip().endswith("[agent]\nlabel = local.x"))

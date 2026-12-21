@@ -91,6 +91,56 @@ class Matching(unittest.TestCase):
         self.assertEqual(self.check("TOY_STORY_3"), ("absent", None))
         self.assertEqual(self.A.series_entries("Toy Story 3", self.lib), [])
 
+    def test_words_in_front_make_a_different_film(self):
+        # Reported Dec 18: "The LEGO Batman Movie" was taken as a copy of "BATMAN (1964)".
+        self.film("BATMAN (1964)/BATMAN (1964).mkv")
+        for name in ("The LEGO Batman Movie", "LEGO_BATMAN_MOVIE", "The Lego Batman Movie (2017)"):
+            self.assertEqual(self.check(name), ("absent", None), name)
+        self.assertEqual(self.A.check_library("The Lego Batman Movie", self.lib, 2017), ("absent", None))
+        # A label of just "LEGO BATMAN" ends with the library name, like "Disney's Frozen": asked about, never
+        # skipped. With the year from Jellyfin or TMDB it is told apart.
+        self.assertEqual(self.check("LEGOBATMAN")[0], "ambiguous")
+        self.assertEqual(self.A.check_library("Legobatman", self.lib, 2017), ("absent", None))
+
+    def test_edition_words_are_still_asked_about(self):
+        self.film("Avatar (2009)/Avatar (2009).mkv"); self.film("Frozen/Frozen.mkv")
+        for name in ("Avatar Extended Collectors Edition", "AVATAR_EXTENDED", "Frozen The Movie"):
+            self.assertEqual(self.check(name)[0], "ambiguous", name)
+
+    def test_a_series_or_studio_name_in_front_is_asked_about(self):
+        # Dale, Dec 18: these were "absent" after the LEGO Batman fix, so a second copy would have been ripped.
+        pairs = [("Christmas Vacation", "National Lampoon's Christmas Vacation"),
+                 ("Raiders of the Lost Ark", "Indiana Jones and the Raiders of the Lost Ark"),
+                 ("Frozen", "Disney's Frozen"),
+                 ("The Fellowship of the Ring", "The Lord of the Rings The Fellowship of the Ring"),
+                 ("Goldfinger", "James Bond Goldfinger")]
+        for lib, disc in pairs:
+            self.film(f"{lib}/{lib}.mkv")
+            self.assertEqual(self.check(disc)[0], "ambiguous", disc)
+        for lib, disc in pairs:                      # and the other way round
+            self.film(f"{disc}/{disc}.mkv")
+        self.film("BATMAN (1964)/BATMAN (1964).mkv")
+        self.assertEqual(self.check("The LEGO Batman Movie"), ("absent", None))     # still: a name in the middle
+
+    def test_a_film_with_another_year_is_a_different_film(self):
+        self.film("BATMAN (1964)/BATMAN (1964).mkv")
+        self.assertEqual(self.A.check_library("Batman", self.lib, 1989), ("absent", None))       # a remake
+        self.assertEqual(self.A.check_library("Batman", self.lib, 1965)[0], "present")          # a year out: same film
+        self.assertEqual(self.A.check_library("Batman", self.lib)[0], "present")                # no year known
+        self.film("Blade Runner (1982)/Blade Runner (1982).mkv")
+        self.assertEqual(self.A.check_library("Blade Runner 2049", self.lib, 2017), ("absent", None))
+        self.film("Dune/Dune.mkv")                                                               # no year on the folder
+        self.assertEqual(self.A.check_library("Dune", self.lib, 2021)[0], "present")
+
+    def test_a_folder_without_a_year_takes_the_year_of_its_film(self):
+        # Dale, Dec 18: "Family/BATMAN/Batman the Movie (1966).mkv" made Batman (1989) "Already in library".
+        self.film("Family/BATMAN/Batman the Movie (1966).mkv")
+        self.assertEqual(self.A.check_library("Batman", self.lib, 1989), ("absent", None))
+        self.assertEqual(self.A.check_library("Batman", self.lib, 2022), ("absent", None))
+        self.assertEqual(self.A.check_library("Batman", self.lib, 1966)[0], "present")
+        self.film("Family/BATMAN/Batman.mkv")                     # a film in it without a year: can't tell
+        self.assertEqual(self.A.check_library("Batman", self.lib, 1989)[0], "present")
+
     def test_set_and_disc_numbers_still_count(self):
         self.film("Inuyasha Set 2/Inuyasha Set 2.mkv")
         self.assertEqual(self.check("INUYASHA SET 3"), ("absent", None))

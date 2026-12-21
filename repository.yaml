@@ -1,0 +1,5 @@
+# Lets Home Assistant add this GitHub repository as an add-on repository (Settings, Add-ons, Add-on store, the
+# menu, Repositories). The add-on itself is in packaging/home-assistant/addon.
+name: Disc Autorip
+url: https://github.com/TeebooTed/disc-autorip
+maintainer: nDessk

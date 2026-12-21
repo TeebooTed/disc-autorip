@@ -41,12 +41,12 @@ RUN set -eux; cd "makemkv-bin-${MAKEMKV_BIN}"; mkdir -p tmp; echo accepted > tmp
 FROM ${BASE} AS runtime
 ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
- && apt-get install -y --no-install-recommends python3 ffmpeg mkvtoolnix gddrescue eject fuseiso tini \
+ && apt-get install -y --no-install-recommends python3 ffmpeg mkvtoolnix gddrescue eject fuseiso tini faketime \
       ca-certificates tzdata libexpat1 zlib1g util-linux passwd \
  && (apt-get install -y --no-install-recommends libssl3t64 || apt-get install -y --no-install-recommends libssl3) \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=makemkv /out/ /
-RUN ldconfig && command -v setpriv fuseiso ddrescue mkvmerge ffmpeg eject tini makemkvcon >/dev/null
+RUN ldconfig && command -v setpriv fuseiso ddrescue mkvmerge ffmpeg eject tini faketime makemkvcon >/dev/null
 
 WORKDIR /app
 COPY LICENSE autorip.py autorip_settings.py config.example.ini overrides.example.tsv /app/

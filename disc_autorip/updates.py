@@ -7,6 +7,22 @@ CACHE = os.path.join(config.STATE_DIR, "update_check.json")
 def version_tuple(v):
     return tuple(int(x) for x in re.findall(r"\d+", v or "")[:3]) or (0,)
 
+def cached():
+    """What latest() last found, without going to GitHub (for the Home Assistant bridge). None if never checked."""
+    if not config.cb("updates", "check", True): return None
+    try: rel = (config.read_json(CACHE) or {}).get("release") or {}
+    except Exception: return None
+    if not rel.get("tag"): return None
+    return {"current": config.__version__, "latest": rel["tag"].lstrip("v"), "url": rel.get("url", ""),
+            "newer": version_tuple(rel["tag"]) > version_tuple(config.__version__)}
+
+def how_to_update():
+    from . import addon, host
+    if addon.ADDON: return "Update the add-on in Home Assistant."
+    if host.CONTAINER: return "Pull the new image (docker compose pull) and recreate the container."
+    if host.MAC: return "Download the new app from the release page and replace the old one in Applications."
+    return "Update your copy (git pull, or the release's files), then restart the background job."
+
 def latest(force=False):
     """{'current', 'latest', 'url', 'newer'} or None if checking is off or GitHub can't be reached."""
     if not config.cb("updates", "check", True): return None

@@ -9,17 +9,29 @@ Disc Autorip can show up in Home Assistant as a device, through MQTT. Once it's 
 | **Ripping**, **Disc in drive** | On/off sensors |
 | **Last result** | The last disc's result; its attributes hold the name, files and minutes |
 | **Upgrade question** | The open "upgrade this film?" question, or `none`; attributes list every open question |
-| **Needs recovery**, **Needs attention** | How many discs are waiting; attributes list them |
+| **Needs recovery**, **Needs attention** | How many discs are waiting; attributes list them, with the reason |
+| **Waiting for you** | The disc that waits for a title or a name, like `Which title is the movie? Cars (6 titles look like the movie)`, or `none`. Attributes: each look-alike title (playlist, length, audio languages, chapters, size, and whether it plays in order), the library entries a near match was found for, whether it is in the drive, and what to do |
+| **Movie title** | Pick which title of the waiting disc is the movie. It is saved for that disc and the disc is read again and ripped |
+| **Disc name** | Type the waiting disc's name, like `Cars (2006)`: saved for that disc (keeping a title you picked), and the disc is read again and ripped |
 | **Rip discs automatically**, **Practice mode** | Switches |
 | **Recovery mode** | `quick` or `full` |
 | **Eject**, **Upgrade**, **Keep library copy** | Buttons (Upgrade and Keep answer the open question) |
 | **Disc finished** | An event for every finished disc: `ripped`, `partial`, `needs_attention`, `needs_recovery`, `deferred`, `skipped` or `failed` |
 | **Notification** | An event for every notification: `info`, `attention` or `question` |
+| **MakeMKV key** | `ok`, `expiring` (stops within a week; the `expires` attribute has the day), `expired`, `invalid`, `too_old`, `none` (no key) or `unknown` |
+| **Disc Autorip** (update) | In **Settings, Updates** when a newer release is out, with a link to it. Not in the add-on, whose updates Home Assistant shows itself |
 
-Notifications can go to your phone with buttons (Upgrade, Keep library copy, Rip again), and tapping one answers
-Disc Autorip. That part is a blueprint, below.
+Notifications can go to your phone with buttons (Upgrade, Keep library copy, Rip again, and Rip title N when a
+disc asks which title is the movie), and tapping one answers Disc Autorip. In the add-on, tapping the notification
+itself opens Disc Autorip's page, where the waiting disc is at the top. That part is a blueprint, below.
 
-If the Mac is off or Disc Autorip stops, every entity shows as unavailable within a minute or two.
+A disc that waits for you stays in the drive and isn't read again until you answer or take it out: Disc Autorip
+tells it's the same disc by its size, without spinning it up.
+
+If the computer running it is off or Disc Autorip stops, every entity shows as unavailable within a minute or two.
+
+> **Using the Disc Autorip add-on?** Install the Mosquitto broker (step 1) and Disc Autorip connects to it by
+> itself: skip step 2. Steps 3 onwards are the same.
 
 ## 1. An MQTT broker in Home Assistant
 
@@ -91,7 +103,9 @@ TLS: turn on **Use TLS** and use port 8883 if your broker has a TLS listener. `t
    GitHub). Or copy the file to `blueprints/automation/disc_autorip/` in your Home Assistant config folder and
    reload automations.
 3. **Create automation** from it: pick the **Disc Autorip Notification** entity, and type the notify action, like
-   `notify.mobile_app_my_phone`.
+   `notify.mobile_app_my_phone`. Choose which notifications to send (finished discs, ones that need you,
+   questions), and optionally a page to open when one is tapped: a dashboard like `/lovelace/discs`, or the
+   add-on's sidebar page (open it and copy the address after the host name).
 
 Now an "Upgrade this film?" question arrives with **Upgrade** and **Keep library copy** buttons, and a disc that
 needs recovery with **Rip again**. Tapping one answers Disc Autorip the same way the settings screen does, and is
@@ -143,19 +157,27 @@ The entity ids above are what Home Assistant usually makes; check yours under th
 
 ## A dashboard card
 
+[`packaging/home-assistant/dashboard_card.yaml`](../packaging/home-assistant/dashboard_card.yaml) is a card made of
+Home Assistant's own cards. It has:
+
+- the status;
+- while ripping, a progress gauge with the disc, stage, time left and recovery tier;
+- the discs that need a name or recovery, and the open upgrade question with its buttons, shown only when there
+  are any;
+- the controls.
+
+To add it: in a dashboard, **Edit**, **Add card**, **Manual**, then paste the file. It uses the entity ids Home
+Assistant normally gives the device; if yours differ, change them in the card.
+
+For something smaller:
+
 ```yaml
 type: entities
 title: Disc Autorip
 entities:
   - sensor.disc_autorip_status
-  - sensor.disc_autorip_disc
-  - sensor.disc_autorip_stage
   - sensor.disc_autorip_progress
-  - sensor.disc_autorip_time_left
-  - sensor.disc_autorip_upgrade_question
-  - sensor.disc_autorip_needs_recovery
   - switch.disc_autorip_rip_discs_automatically
-  - select.disc_autorip_recovery_mode
   - button.disc_autorip_eject
 ```
 
@@ -173,8 +195,11 @@ Everything the buttons do can be sent with `mqtt.publish` (with the default topi
 | `disc_autorip/<node>/set/upgrade`, `.../set/keep` | anything: answers the newest open question |
 | `disc_autorip/<node>/set/answer` | `{"id": "<disc id>", "choice": "upgrade"}` or `"keep"` |
 | `disc_autorip/<node>/set/requeue` | a disc id: rip it again next time it goes in |
+| `disc_autorip/<node>/set/title` | one of **Movie title**'s options: the waiting disc's movie title |
+| `disc_autorip/<node>/set/name` | a name like `Cars (2006)` for the waiting disc |
+| `disc_autorip/action` | `DAR_TITLE_<disc id>_<title number>` (what the phone's Rip title button sends) |
 
-Disc ids are in the attributes of **Upgrade question**, **Needs recovery** and **Needs attention**, and in each
+Disc ids are in the attributes of **Upgrade question**, **Needs recovery**, **Needs attention** and **Waiting for you**, and in each
 event.
 
 ## How it works

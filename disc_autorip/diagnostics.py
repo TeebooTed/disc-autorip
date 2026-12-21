@@ -10,7 +10,8 @@ def _redactor():
     subs = []
     for sec, key in (("nas", "server"), ("nas", "user"), ("nas", "share"), ("nas", "library_folder"),
                      ("notify", "ha_url"), ("notify", "ha_notify_service"), ("notify", "ha_chime_media_player"),
-                     ("notify", "ha_chime_media_url"), ("jellyfin", "url"), ("mqtt", "host"), ("mqtt", "username"),
+                     ("notify", "ha_chime_media_url"), ("jellyfin", "url"), ("plex", "url"), ("emby", "url"), ("kodi", "url"),
+                     ("kodi", "user"), ("mqtt", "host"), ("mqtt", "username"),
                      ("mqtt", "node_id")):
         v = config.c(sec, key)
         if len(v) >= 3: subs.append((v, f"<{sec}.{key}>"))

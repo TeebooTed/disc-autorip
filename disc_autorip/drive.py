@@ -5,6 +5,8 @@ from . import config, host, progress
 # ---------------- drive ----------------
 def mkv_info(target="disc:9999", timeout=600):
     r = subprocess.run([config.MKV, "-r", "--cache=1", "info", target], capture_output=True, text=True, timeout=timeout)
+    from . import mkvkey
+    mkvkey.note(r.stdout)                  # an expired key shows up here first
     return r.stdout
 
 def disc_present_quick():
@@ -242,8 +244,46 @@ def mark_in_tray(fp):
     except OSError as e: config.log(f"couldn't note the disc in the tray: {e}")
 
 def tray_emptied():
-    try: os.remove(IN_TRAY)
-    except OSError: pass
+    for p in (IN_TRAY, SEEN):
+        try: os.remove(p)
+        except OSError: pass
+
+# The disc in the drive, told apart without MakeMKV: reading a disc's titles takes a minute or two and spins it up,
+# so a disc that waits for you (which title, which name) isn't read again every poll while it sits there.
+SEEN = os.path.join(config.STATE_DIR, "in-tray-seen.json")
+RESCAN_UNSURE = 1800     # seconds: with no signature to compare, read a waiting disc again at most this often
+
+def tray_signature():
+    """Something that changes when the disc in the drive changes, read without spinning it up: the drive and the
+    disc's size (Linux: from the kernel, refreshed when the drive is opened to ask its status), or drutil's Type and
+    Space Used lines (Mac). None when it can't be told."""
+    try:
+        if host.LINUX:
+            dev = host.device(); size = host.disc_size_bytes(dev)
+            return f"{dev}:{size}" if size > 0 else None
+        out = subprocess.run(["drutil", "status"], capture_output=True, text=True, timeout=10).stdout
+        keep = [re.sub(r"\s+", " ", l.strip()) for l in out.splitlines() if re.match(r"\s*(Type|Space Used):", l)]
+        return " / ".join(keep) if len(keep) == 2 else None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+def note_seen(fp):
+    """After reading the disc's titles: remember which disc this is, with its signature."""
+    try:
+        os.makedirs(config.STATE_DIR, exist_ok=True)
+        config.save_json_atomic(SEEN, {"fp": fp, "sig": tray_signature(), "t": time.time()})
+    except OSError as e: config.log(f"couldn't note the disc in the tray: {e}")
+
+def seen_disc():
+    """The fingerprint of the disc in the drive, if it is the one read last time and hasn't been swapped; else None.
+    Without a signature (an odd drive), a disc counts as unchanged for RESCAN_UNSURE seconds."""
+    try: j = config.read_json(SEEN)
+    except Exception: return None
+    fp = j.get("fp") if isinstance(j, dict) else None
+    if not fp: return None
+    sig = tray_signature()
+    if sig and j.get("sig"): return fp if sig == j["sig"] else None
+    return fp if time.time() - float(j.get("t") or 0) < RESCAN_UNSURE else None
 
 def drive_status():
     """'empty', 'disc' or 'unknown' (no drutil, e.g. not on a Mac). Quick: drutil doesn't spin the disc up."""

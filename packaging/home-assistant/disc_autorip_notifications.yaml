@@ -1,10 +1,13 @@
 blueprint:
   name: Disc Autorip phone notifications
   description: >-
-    Sends Disc Autorip's notifications (a disc finished, needs a name, needs recovery, or asks whether to
-    upgrade a library copy) to a phone with the Home Assistant companion app, with buttons. Tapping Upgrade,
-    Keep library copy or Rip again sends the answer back to Disc Autorip over MQTT.
-    Needs Disc Autorip's MQTT connection turned on (settings screen, Home Assistant).
+    Sends Disc Autorip's notifications (a disc finished, needs a name, needs recovery, asks whether to
+    upgrade a library copy, or MakeMKV's key is running out) to a phone with the Home Assistant companion app,
+    with buttons. Tapping Upgrade, Keep library copy, Rip again or Rip title N (when a disc asks which title is
+    the movie) sends the answer back to Disc Autorip over MQTT. In the add-on, tapping the notification opens
+    Disc Autorip's page, where a disc that waits can be named.
+    Needs Disc Autorip's MQTT connection turned on (settings screen, Home Assistant; automatic in the add-on).
+  source_url: https://github.com/TeebooTed/disc-autorip/blob/main/packaging/home-assistant/disc_autorip_notifications.yaml
   domain: automation
   input:
     notification_entity:
@@ -20,6 +23,28 @@ blueprint:
       description: The companion app's notify action, like notify.mobile_app_my_phone (Developer tools, Actions).
       selector:
         text:
+    kinds:
+      name: Which notifications
+      description: Questions have buttons to answer them; needing attention covers discs to name or recover and an expiring MakeMKV key.
+      default: [info, attention, question]
+      selector:
+        select:
+          multiple: true
+          options:
+            - label: Finished discs and other news
+              value: info
+            - label: Needs your attention
+              value: attention
+            - label: Questions (upgrade a library copy?)
+              value: question
+    open_on_tap:
+      name: Open when tapped (optional)
+      description: >-
+        A Home Assistant page to open when the notification is tapped, like /lovelace/discs. Leave it empty to
+        open the add-on's own page (with the add-on; otherwise nothing opens).
+      default: ""
+      selector:
+        text:
     action_topic:
       name: Answer topic
       description: Where answers are sent. Change it only if you changed the topic prefix in Disc Autorip.
@@ -33,6 +58,8 @@ max: 20
 variables:
   notify_service: !input notify_service
   action_topic: !input action_topic
+  kinds: !input kinds
+  open_on_tap: !input open_on_tap
 
 triggers:
   - trigger: state
@@ -49,9 +76,10 @@ conditions:
         {{ trigger.from_state is not none and trigger.to_state is not none
            and trigger.from_state.state not in ['unavailable']
            and trigger.to_state.state not in ['unavailable', 'unknown']
-           and trigger.to_state.state != trigger.from_state.state }}
+           and trigger.to_state.state != trigger.from_state.state
+           and (trigger.to_state.attributes.event_type | default('info')) in kinds }}
       {% else %}
-        {{ (trigger.event.data.action | default('')) is match('DAR_(UPGRADE|KEEP|RIPAGAIN)_[0-9a-f]{12}$') }}
+        {{ (trigger.event.data.action | default('')) is match('DAR_((UPGRADE|KEEP|RIPAGAIN)_[0-9a-f]{12}|TITLE_[0-9a-f]{12}_[0-9]{1,4})$') }}
       {% endif %}
 
 actions:
@@ -64,12 +92,13 @@ actions:
             data:
               title: "{{ n.title | default('Disc Autorip') }}"
               message: "{{ n.message | default('') }}"
-              data:
-                tag: "{{ n.tag | default('disc-autorip') }}"
-                group: disc-autorip
-                actions: "{{ n.actions | default([]) }}"
-                push:
-                  interruption-level: "{{ 'passive' if n.quiet | default(false) else 'active' }}"
+              data: >-
+                {%- set d = {'tag': n.tag | default('disc-autorip'), 'group': 'disc-autorip',
+                             'actions': n.actions | default([]),
+                             'push': {'interruption-level': 'passive' if n.quiet | default(false) else 'active'}} -%}
+                {%- set page = open_on_tap or (n.url | default('')) -%}
+                {%- if page %}{% set d = dict(d, url=page, clickAction=page) %}{% endif -%}
+                {{ d }}
       - conditions: "{{ trigger.id == 'answer' }}"
         sequence:
           - action: mqtt.publish

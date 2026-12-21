@@ -1,0 +1,23 @@
+configuration:
+  library_folder:
+    name: Library folder
+    description: >-
+      Where Movies, TV Shows and the review folder go. /media is Home Assistant's media folder. Network storage you
+      add in Settings, System, Storage (with "Media" as its use) is at /media/<its name>.
+  staging_folder:
+    name: Staging folder
+    description: >-
+      Where a disc is ripped before it is checked and copied to the library. It needs room for a whole disc (up to
+      about 100 GB for 4K). Empty: a hidden folder inside the library folder.
+  makemkv_key:
+    name: MakeMKV key
+    description: >-
+      A purchased key, or the free beta key from the MakeMKV forum (it changes every month or two: paste the new one
+      here and restart the add-on).
+  ui_password:
+    name: Settings screen password
+    description: >-
+      Only for opening the settings screen through the add-on's own port (Network, below). The sidebar doesn't
+      ask for it.
+network:
+  8765/tcp: Settings screen without Home Assistant's sidebar

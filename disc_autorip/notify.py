@@ -86,17 +86,18 @@ def hand_to_app(title, message, chime, actions=None, context=None, ha=True):
     config.log("notification handed to the Disc Autorip app")
     return True
 
-def notify(title, message, chime=True, actions=None, context=None):
+def notify(title, message, chime=True, actions=None, context=None, kind=None):
     """Send a notification. actions (any of "name", "rip_again", "show") become buttons when the menu-bar app
     delivers it; context carries what they act on ({"path": ...}; the disc's fingerprint is added for you).
-    During quiet hours it still arrives, but without any sound."""
+    During quiet hours it still arrives, but without any sound. kind ("info", "attention" or "question") sets the
+    Home Assistant event's type when the buttons don't say (a notification with no buttons is "info")."""
     if config.quiet_now(): chime = False
     config.log(f"NOTIFY: {title} - {message}")
     if not config.cb("notify", "enabled") or config.DRY:
         config.log("(notify disabled or dry-run: not sent)"); return
     status = None
     homeassistant.queue_notification(title, message, actions, (context or {}).get("fp") or library.CURRENT_FP or "",
-                                     quiet=not chime)   # an HA event, when MQTT is on
+                                     quiet=not chime, kind=kind)   # an HA event, when MQTT is on
     spool = os.environ.get("AUTORIP_HA_SPOOL", "")
     if spool:
         # Run by run-trigger.sh (Dale's fix, 2026-12-17): macOS may keep this Python and the app off the local

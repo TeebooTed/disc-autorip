@@ -1,6 +1,6 @@
 """What happens when a disc is inserted: the movie flow and the dispatcher."""
 import datetime, json, os, re, time
-from . import archive, config, detect, homeassistant, drive, history, library, maintenance, notify, progress, recovery, tmdb, tracks, tv, upgrade
+from . import archive, config, detect, discreport, homeassistant, drive, history, library, maintenance, mkvkey, notify, progress, recovery, tmdb, tracks, tv, updates, upgrade
 
 def run_trigger_and_clear():
     try: return run_trigger() or 0
@@ -34,8 +34,17 @@ def _run_locked():
         drive.start_hold(os.getpid() if config.LIVE_ONCE else 0)   # keep the disc seated even if the console is screen-locked
     if not drive.disc_present_quick():
         drive.tray_emptied()
-        maintenance.maybe_start()          # idle drive: a good moment for checksums and compression
+        idle_chores()
         return 0
+    # The disc read last time is still in the drive and waits for you (which title, which name...): don't read it
+    # again with MakeMKV every poll. Answering in the settings screen or Home Assistant queues it to be read again.
+    seen = drive.seen_disc()
+    if seen:
+        try: prev = config.load_state().get(seen)
+        except config.StateCorrupt: prev = None
+        if prev is not None and waiting_on_user(prev):
+            idle_chores()
+            return 0
     scan = drive.mkv_info()
     drives, _, _ = detect.parse_robot(scan)
     loaded = [d for d in drives if d["state"] == 2 and d["drive"]]
@@ -50,11 +59,14 @@ def _run_locked():
     label_text = f'{d["disc"]} {disc.get(2, "")}'.replace("_", " ")
     label_tv = detect.label_tv(label_text)
     fp = detect.disc_fingerprint(d["disc"], disc.get(2, ""), tlist)
+    drive.note_seen(fp)
     o = detect.find_override(detect.load_overrides(), fp, d["disc"], disc.get(2, ""))
     po = detect.parse_override(o) if o else None
     if po and po["kind"] == "tv": label_tv = True
     # a film's name saved for the disc makes it a movie, however its titles look (the escape hatch for odd discs)
     kind, main = detect.classify(tlist, label_tv, force_movie=bool(po and po["kind"] == "movie"))
+    discreport.save(fp, d["disc"], disc.get(2, ""), disc.get(1, ""), tlist, label_tv,
+                    bool(po and po["kind"] == "movie"), kind, main)
     try:
         prev = config.load_state().get(fp)
     except config.StateCorrupt as e:
@@ -93,6 +105,10 @@ def _run_locked():
                 notify.notify("Upgrade this film?", prev.get("text") or f"{prev.get('name')}: a better copy is in the drive.",
                               actions=["upgrade", "keep"], context={"fp": fp})
             maintenance.maybe_start(); return 0
+    elif prev_result == "no-feature" and not drive.still_in_tray(fp):
+        # Taken out and put back: read it again, in case this version finds its main program (short features were
+        # skipped before 1.1.0) or a name was saved for it since.
+        config.log(f"disc {d['disc']!r} had nothing to rip last time; looking at its titles again")
     elif prev is not None:
         maintenance.maybe_start()
         return 0  # already handled this disc while it sits in the tray
@@ -152,30 +168,49 @@ def _run_locked():
 
     if kind == "tv":
         return tv.handle_tv(d, disc, fp, main, done, label_text, tlist, resume=resume)
-    if kind == "none":
-        mins = int(config.c("general", "min_length_sec", "2700")) // 60
-        notify.notify("Disc not ripped", f"'{d['disc']}': no title longer than {mins} min and no episodes found.")
+    minlen = int(config.c("general", "min_length_sec", "2700"))
+    short = detect.short_feature(tlist)[1] if kind == "none" else []
+    if kind == "none" and not short:
+        mins = int(config.c("general", "short_feature_min_sec", "900")) // 60
+        notify.notify("Disc not ripped", f"'{d['disc']}': no title longer than {mins} min and no episodes found. To rip "
+                      f"its longest title anyway, name the disc on {where_to_answer()}.")
         return done("no-feature")
+    if kind == "movie" and main and main["secs"] < minlen and not (po and po["kind"] == "movie"):
+        config.log(f"short feature: title {main['id']} ({detect.length_text(main['secs'])}) is much longer and larger "
+                   f"than the disc's other titles; ripping it as the movie")
 
     if o and detect.parse_override(o)["kind"] == "skip":
         config.log("override SKIP"); return done("skip-override", eject_it=True)
     po = detect.parse_override(o) if o else None
     names = [po["name"]] if po else detect.candidate_names(disc, d["disc"])
     if not names:
-        notify.notify("Disc needs a name", f"Couldn't read a title from '{d['disc']}'. Name it in the settings screen. Not ripped.",
-                      actions=["name"])
-        return done("no-name")
+        notify.notify("Disc needs a name", f"Couldn't read a title from '{d['disc']}'. Name it on {where_to_answer()}. "
+                      "The disc stays in the drive.", actions=["name"])
+        return done("no-name", extra={"reason": f"no title on the disc, only the label {d['disc']}"})
 
+    if kind == "none":
+        # No feature-length title, and no title among the shorter ones clearly is the main program: ask which.
+        info_c = [detect.candidate_info(t) for t in short]
+        first = info_c[0]
+        notify.notify("Which title is the movie?",
+                      f"{names[0]}: no title is longer than {minlen // 60} min. Is title {first['id']} ({first['length']}) "
+                      f"the main feature? Pick one on {where_to_answer()}. The disc stays in the drive and isn't read "
+                      "again until you do.", actions=["name"])
+        return done("needs-title", extra={"candidates": info_c, "name": names[0],
+                                          "reason": f"no title is longer than {minlen // 60} min"})
     # Decoy titles: some Blu-rays hide the film among look-alike playlists. Use the title saved with the disc's
     # name, else the one whose segments play in order; if that can't be told, ask.
     main, cands, sure_main = detect.pick_main(tlist, main, po.get("title") if po else None)
     if cands: config.log("look-alike main titles: " + ", ".join(f"{t['id']} (order score {detect.order_score(t)})" for t in cands))
     if not sure_main:
+        info_c = [detect.candidate_info(t) for t in cands]
+        ids = ", ".join(str(c["id"]) for c in info_c)
         notify.notify("Which title is the movie?",
-                      f"{names[0]}: {len(cands)} titles look like the main feature, so autorip didn't guess. "
-                      "Pick the title number when you name the disc. The disc stays in the drive.", actions=["name"])
-        return done("needs-title", extra={"candidates": [{"id": t["id"], "minutes": round(t["secs"] / 60, 1),
-                                                          "order_score": detect.order_score(t)} for t in cands]})
+                      f"{names[0]}: {len(cands)} titles look like the main feature ({ids}), so autorip didn't guess. "
+                      f"Pick one on {where_to_answer()}. The disc stays in the drive and isn't read again until you do.",
+                      actions=["name"])
+        return done("needs-title", extra={"candidates": info_c, "name": names[0],
+                                          "reason": f"{len(cands)} titles look like the movie"})
 
     nas_ok = library.mount_nas() and library.nas_ready(library.lib_root(), alert=False)
     lib = library.nas_movies_dir() if nas_ok else ""
@@ -187,8 +222,15 @@ def _run_locked():
     if jf_name: name = jf_name
     m = re.search(r"\((\d{4})\)$", name)
     if m: year, name = int(m.group(1)), name[:m.start()].strip()
-    status, info_ = detect.check_library(name, lib)
+    status, info_ = detect.check_library(name, lib, year)
     config.log(f"library check '{name}' ({year}): {status} {info_ or ''}")
+    # A name saved for this exact disc (fp:...) is the user saying which film it is. A near match to a
+    # different library film ("Cinderella (2015)" / "Cinderella Signature Collection", "Trolls (2016)" /
+    # "Trolls Holiday (2017)") then doesn't stop it. An exact match ("present") still does, and a file already
+    # at the destination is never overwritten (the copy reports "exists").
+    if status == "ambiguous" and fp and detect.load_overrides().get("fp:" + fp.lower()):
+        config.log(f"'{name}' was named for this disc; treating the near match {info_ or ''} as a different film")
+        status, info_ = "absent", None
     if up:
         status = "upgrade"           # answered: replace the library copy
     elif status in ("present", "ambiguous") and not resume and nas_ok:
@@ -202,9 +244,10 @@ def _run_locked():
         if series:
             config.log(f"'{name}' looks like a numbered film of a series the library names by title: {series}")
             notify.notify("Disc needs a name", f"{name}: the label looks like film {detect.title_key(name)[1]} of a series "
-                          f"you have ({', '.join(series[:4])}), but doesn't say which film. Name it in the settings "
-                          "screen. The disc stays in the drive.", actions=["name"])
-            return done("needs-name", extra={"series": series})
+                          f"you have ({', '.join(series[:4])}), but doesn't say which film. Name it on "
+                          f"{where_to_answer()}. The disc stays in the drive.", actions=["name"])
+            return done("needs-name", extra={"kind": "movie", "series": series, "name": name,
+                                             "reason": "doesn't say which film of the series it is"})
     if status == "present" and not resume:   # a resumed disc may already have its other edition filed
         notify.notify("Already in library", f"{name} is already in the Movies library ({info_}). Ejected.")
         return done("present", eject_it=True)
@@ -215,9 +258,16 @@ def _run_locked():
             hint = (" Use the film's own title, without the series name and episode number (for example "
                     "\"The Empire Strikes Back\" rather than \"Star Wars Episode V The Empire Strikes Back\"), or the "
                     "library entry's name if it's that film.")
-        notify.notify("Disc needs a decision", f"{name}: {status} ({info_}). Not ripped. Name it in the settings screen."
-                      + hint, actions=["name"])
-        return done(status)
+        if status == "ambiguous":
+            matches = list(info_ or [])[:8]
+            reason = "may already be in the library as " + ", ".join(matches[:3])
+            text = (f"{name} may already be in your library ({', '.join(matches[:3])}). Not ripped. If it's a "
+                    f"different film, give it its full name on {where_to_answer()}.")
+        else:
+            matches, reason = [], f"library unreadable ({info_})"
+            text = f"{name}: couldn't check the library ({info_}). Not ripped. Name it on {where_to_answer()}."
+        notify.notify("Disc needs a decision", text + hint, actions=["name"])
+        return done(status, extra={"name": name, "matches": matches, "reason": reason})
     if not nas_ok:
         notify.notify("Disc not ripped", f"{library.lib_word()} not reachable."); return done("nas-down")
 
@@ -380,6 +430,31 @@ def reuse_staged(resume, staging, tid):
         return None
     return {"tid": tid, "file": f, "tier": int(s.get("tier") or 1), "status": s.get("status") or "clean",
             "recovered": bool(s.get("recovered")), "errors": [], "notes": [], "why": "", "reused": True}
+
+def where_to_answer():
+    """Where to pick a title or name a disc, in a notification."""
+    if homeassistant.enabled(): return "the Disc Autorip page in Home Assistant or its settings screen"
+    return "the settings screen"
+
+def idle_chores():
+    """No disc to work on: the drive is empty, or its disc waits for you."""
+    try: mkvkey.check()                # once a day: has MakeMKV's key expired, or will it this week?
+    except Exception as e: config.log(f"MakeMKV key check failed: {e!r}")
+    if homeassistant.enabled() and not homeassistant._addon():
+        try: updates.latest()          # once a day (cached): for Home Assistant's update list
+        except Exception as e: config.log(f"update check failed: {e!r}")
+    maintenance.maybe_start()          # idle drive: a good moment for checksums and compression
+
+def waiting_on_user(prev):
+    """True when reading the disc again would change nothing (the same as _run_locked's "already handled" ways
+    out): it waits for an answer, a name, the tray to be opened, or has been dealt with. False when there is work:
+    a disc set aside for full recovery (which ejects it in quick mode, or resumes), deferred recovery in the
+    overnight window, or an answered upgrade question."""
+    r = (prev or {}).get("result")
+    if r == "needs-recovery": return False
+    if r == "deferred-recovery": return not config.overnight_now()
+    if r == upgrade.QUESTION: return not prev.get("decision")
+    return True
 
 def needs_recovery_reminder(fp, name):
     """A disc set aside in quick mode was put back while still in quick mode: eject it and say what to do.

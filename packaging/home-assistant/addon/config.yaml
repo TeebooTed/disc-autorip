@@ -1,0 +1,74 @@
+# The Disc Autorip add-on: the same Docker image as docs/docker.md, run by Home Assistant's Supervisor.
+# version must be a published tag of `image` (the docker workflow publishes one for every release tag), and the
+# same as disc_autorip/config.py's __version__; the test workflow checks that.
+name: Disc Autorip
+version: "1.1.0"
+slug: disc_autorip
+description: Rip DVDs and Blu-rays automatically when you put one in a drive plugged into Home Assistant
+url: https://github.com/TeebooTed/disc-autorip
+image: ghcr.io/teebooted/disc-autorip
+arch:
+  - aarch64
+  - amd64
+init: false              # the image has its own init (tini)
+ingress: true            # the settings screen, in Home Assistant's sidebar
+ingress_port: 8765
+panel_icon: mdi:disc-player
+panel_title: Disc Autorip
+timeout: 60              # seconds to stop: a rip being stopped gets DISC_AUTORIP_STOP_GRACE to close its files
+backup_exclude:          # rips in progress and logs (relative to the add-on's /data)
+  - staging
+  - logs
+ports:
+  8765/tcp: null         # off: the sidebar is enough. Give it a port to open the settings screen directly
+ports_description:
+  8765/tcp: Settings screen without Home Assistant's sidebar (asks for the add-on's ui_password)
+services:
+  - mqtt:want            # Home Assistant's Mosquitto broker, connected without typing anything
+map:
+  - type: media          # the library goes in Home Assistant's media folder, or network storage mounted there
+    read_only: false
+  - type: share
+    read_only: false
+# Optical drives and their SCSI generic devices (MakeMKV talks to the drive through /dev/sgN). Every SCSI-like
+# device gets an sg number (USB sticks and disks too, and an eMMC or SSD on some machines), so the drive's can be
+# well above 0. Paths that don't exist on this machine are skipped.
+devices:
+  - /dev/sr0
+  - /dev/sr1
+  - /dev/sr2
+  - /dev/sr3
+  - /dev/sg0
+  - /dev/sg1
+  - /dev/sg2
+  - /dev/sg3
+  - /dev/sg4
+  - /dev/sg5
+  - /dev/sg6
+  - /dev/sg7
+  - /dev/sg8
+  - /dev/sg9
+  - /dev/sg10
+  - /dev/sg11
+  - /dev/sg12
+  - /dev/sg13
+  - /dev/sg14
+  - /dev/sg15
+# A drive plugged in after the start: the Supervisor lets the add-on use it (it's in devices: above), and the add-on
+# creates its /dev file from /sys. That needs CAP_MKNOD, which installs from before September 2026 still give add-ons.
+# Where it's missing, the add-on restarts itself once, between discs, and the Supervisor hands it the drive at start.
+# (privileged: [MKNOD] isn't used: older Supervisors and the add-on linter don't accept it.)
+# The Supervisor's watchdog follows the image's Docker healthcheck.
+environment:
+  DISC_AUTORIP_ADDON: "1"
+  DISC_AUTORIP_TRUSTED_PROXY: 172.30.32.2     # Home Assistant's ingress proxy
+  DISC_AUTORIP_LIBRARY: /media
+  DISC_AUTORIP_STOP_GRACE: "40"               # under timeout: above
+options:
+  library_folder: /media
+  makemkv_key: ""
+schema:
+  library_folder: str
+  staging_folder: str?
+  makemkv_key: password?
+  ui_password: password?

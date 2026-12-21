@@ -1,0 +1,5 @@
+/* Tailwind source for dashboard.css. Rebuild after changing classes in dashboard.html:
+     tools/build-dashboard-css.sh
+   Only dashboard.html is scanned, so the built file holds just the classes the page uses. */
+@import "tailwindcss" source(none);
+@source "./dashboard.html";

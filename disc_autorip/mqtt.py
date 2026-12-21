@@ -94,7 +94,7 @@ class Client:
         self.username, self.password, self.keepalive, self.will = username, password, int(keepalive), will
         self.tls, self.tls_insecure, self.timeout = tls, tls_insecure, timeout
         self.sock, self.buf, self.pid = None, b"", 0
-        self.last_out = self.last_in = 0.0
+        self.last_out = self.last_in = self.last_ping = 0.0
         self.on_message = None          # callback(topic, payload bytes)
 
     # ---- connection
@@ -110,7 +110,7 @@ class Client:
             ptype, _, body = self._read_packet(self.timeout)
             if ptype != CONNACK or len(body) < 2: raise MQTTError("the broker didn't answer the connection")
             if body[1] != 0: raise MQTTError(CONNACK_ERRORS.get(body[1], f"connection refused (code {body[1]})"))
-            self.last_in = time.monotonic()
+            self.last_in = self.last_ping = time.monotonic()
         except BaseException:
             self.close(); raise
         return self
@@ -181,8 +181,13 @@ class Client:
         """Wait up to timeout for traffic, handle what came in, and keep the connection alive."""
         if not self.sock: raise MQTTError("not connected")
         now = time.monotonic()
-        if self.keepalive and now - self.last_out >= self.keepalive / 2:
+        # Ping when nothing was sent for half the keepalive, and also when nothing was received for a whole one
+        # (Dale, rc2): steady QoS 0 publishing during a rip keeps last_out fresh, but a QoS 0 publish gets no reply,
+        # so without this the check below dropped a healthy connection every 90 seconds.
+        if self.keepalive and (now - self.last_out >= self.keepalive / 2 or
+                               (now - self.last_in >= self.keepalive and now - self.last_ping >= self.keepalive / 2)):
             self._send(packet(PINGREQ, 0, b""))
+            self.last_ping = time.monotonic()
         if self.keepalive and now - self.last_in > self.keepalive * 1.5:
             self.close(); raise MQTTError("the broker stopped answering")
         self._fill(timeout)

@@ -1,5 +1,5 @@
 """Movies: decoy titles, editions, TMDB names, default tracks, media-server refresh, and the whole movie flow."""
-import io, os, tempfile, unittest
+import io, os, tempfile, time, unittest
 from unittest import mock
 from _support import load, read_json, write
 
@@ -62,6 +62,63 @@ class Movies(unittest.TestCase):
         self.run_disc(tie)
         self.assertEqual((self.ripped, self.copied), ([2], ["John Wick (2014)/John Wick (2014).mkv"]))
 
+    def test_a_disc_that_waits_isnt_read_again(self):
+        # Dale, rc2: CARS asked which title is the movie at 11:30 PM and was then read with MakeMKV every 2.5 minutes
+        # all night. While the same disc sits in the drive waiting, nothing reads it.
+        A = self.A
+        tie = DECOYS.replace('"10,20,30,40,50"', '"10,20,30,50,40"').replace('"20,10,30,50,40"', '"10,20,40,30,50"')
+        reads, sig = [], ["BD 1"]
+        A.drive.mkv_info = lambda target="disc:9999", timeout=600: (reads.append(target), tie)[1]
+        A.drive.tray_signature = lambda: sig[0]
+        A.run.run_trigger()
+        self.assertEqual((len(reads), self.notes), (2, ["Which title is the movie?"]))
+        e = list(read_json(f"{self.T}/processed.json").values())[0]
+        self.assertEqual((e["result"], e["name"], e["reason"]), ("needs-title", "John Wick", "4 titles look like the movie"))
+        self.assertEqual(e["candidates"][0]["length"], "1h 41m")
+        for _ in range(3): A.run.run_trigger()
+        self.assertEqual((len(reads), len(self.notes)), (2, 1))            # not read, not asked again
+        sig[0] = "BD 2"; A.run.run_trigger()                                # another disc (same titles here)
+        self.assertEqual(len(reads), 4)
+        A.run.run_trigger(); self.assertEqual(len(reads), 4)
+        os.remove(f"{self.T}/processed.json")                               # answered: queued to be read again
+        write(self.ov, "JOHN_WICK\tJohn Wick (2014) | title=2\n")
+        A.run.run_trigger()
+        self.assertEqual((len(reads), self.ripped), (6, [2]))
+        A.drive.disc_present_quick = lambda: False; A.run.run_trigger()     # taken out
+        self.assertFalse(os.path.exists(A.drive.SEEN))
+
+    def test_without_a_signature_a_waiting_disc_is_read_again_now_and_then(self):
+        A = self.A
+        tie = DECOYS.replace('"10,20,30,40,50"', '"10,20,30,50,40"').replace('"20,10,30,50,40"', '"10,20,40,30,50"')
+        reads = []
+        A.drive.mkv_info = lambda target="disc:9999", timeout=600: (reads.append(target), tie)[1]
+        A.drive.tray_signature = lambda: None
+        A.run.run_trigger(); A.run.run_trigger()
+        self.assertEqual(len(reads), 2)
+        with mock.patch.object(A.drive.time, "time", return_value=time.time() + A.drive.RESCAN_UNSURE + 1):
+            A.run.run_trigger()
+        self.assertEqual(len(reads), 4)
+
+    def test_work_to_do_is_not_skipped(self):
+        w = self.A.run.waiting_on_user
+        self.assertTrue(w({"result": "needs-title"})); self.assertTrue(w({"result": "ripped"}))
+        self.assertTrue(w({"result": "upgrade-question"}))
+        self.assertFalse(w({"result": "upgrade-question", "decision": "upgrade"}))
+        self.assertFalse(w({"result": "needs-recovery"}))
+        with mock.patch.object(self.A.config, "overnight_now", lambda: True):
+            self.assertFalse(w({"result": "deferred-recovery"}))
+        with mock.patch.object(self.A.config, "overnight_now", lambda: False):
+            self.assertTrue(w({"result": "deferred-recovery"}))
+
+    def test_candidate_lines(self):
+        d = self.A.detect
+        t = {"id": 11, "secs": 6980, "bytes": 31_200_000_000, "chapters": 24, "file": "00800.mpls",
+             "seg_order": [1, 2, 3], "audio_langs": frozenset({"eng", "fra", "xyz"})}
+        c = d.candidate_info(t)
+        self.assertEqual((c["length"], c["gb"], c["audio"]), ("1h 56m", 31.2, ["English", "French", "xyz"]))
+        self.assertEqual(d.candidate_label(c), "Title 11: 1h 56m, 00800.mpls, English, French, xyz, plays in order")
+        self.assertEqual(d.candidate_label({"id": 3, "minutes": 50}), "Title 3: 50 min")
+
     def test_override_options_and_jellyfin_naming(self):
         A = self.A
         self.assertEqual(A.detect.parse_override("John Wick (2014) | title=7 | editions=both"),
@@ -103,7 +160,8 @@ class Movies(unittest.TestCase):
             A.config.CFG.set(sec, k, v)
         with mock.patch.object(A.config, "keychain", return_value="TOK"), mock.patch.object(A.mediaservers.urllib.request, "urlopen", fake):
             A.mediaservers.refresh_others()
-        self.assertEqual(seen[0][:2], ("GET", "http://plex.local:32400/library/sections/all/refresh?X-Plex-Token=TOK"))
+        self.assertEqual(seen[0][:2], ("GET", "http://plex.local:32400/library/sections/all/refresh"))
+        self.assertEqual(seen[0][2].get("X-plex-token"), "TOK")              # a header, never in the URL
         self.assertEqual((seen[1][0], seen[1][1], seen[1][2].get("X-emby-token")), ("POST", "http://emby.local:8096/emby/Library/Refresh", "TOK"))
 
 if __name__ == "__main__":

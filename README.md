@@ -30,13 +30,15 @@ If a disc is scratched or damaged, it doesn't just give up. It works through up 
 - **Safe copies**: files are written as `.partial`, resumed after network hiccups, size- and content-checked, and only then renamed. Nothing in your library is overwritten or deleted. An upgrade you said yes to moves the old file aside, and it stays there until you delete it.
 - **Locked screen**: a small helper keeps macOS from ejecting the disc while the screen is locked.
 - **Progress**: the settings screen shows what's being ripped, which recovery tier it's on, how far along it is and roughly how long is left, with an Eject button for when it's done.
+- **Dashboard**: a status page (**Dashboard**, at the top of the settings screen) with the rip in progress, discs waiting for you with their look-alike titles and a Rip button for each, upgrade questions, recent discs and history, and the main switches. It works on a phone too, and needs no internet connection.
 - **Notifications**: a Mac notification, a sound, and/or a Home Assistant push to your phone.
 - **Menu-bar app** (optional): status and progress in the menu bar, pause, eject, and notifications that come from "Disc Autorip".
 - **Languages**: keep only the audio and subtitle languages you want, which saves a lot of space on Blu-rays.
 - **Episode titles** (optional): with a free TMDB key, episodes are named `Show - S01E05 - Episode Title.mkv`, and you're warned when a disc's numbering doesn't fit the season. The same key finds the year for a movie disc.
 - **Box sets**: name disc 1 of a set and the rest number themselves.
 - **Overnight upkeep** (optional): checks your library for silent file damage, compresses large rips to HEVC, and can keep a full backup of each disc.
-- **Your media server**: Jellyfin, Plex and Emby are told to scan as soon as a rip lands.
+- **Your media server**: Jellyfin, Plex, Emby and Kodi are told to scan as soon as a rip lands.
+- **MakeMKV's key**: you're told when the free beta key has expired, and on Linux, in Docker and in the Home Assistant add-on, a week before it does.
 - **History**: every disc, what happened to it and where its files went, plus a check for missing episodes in each season.
 - **Quiet hours**: no sounds overnight, and the slow recovery steps can wait until then too.
 - Runs on **macOS** and **Linux**.
@@ -45,7 +47,7 @@ If a disc is scratched or damaged, it doesn't just give up. It works through up 
 
 On a Mac, with the app (the easy way):
 
-- macOS 13 or newer on Apple silicon or Intel, with an optical drive. External USB Blu-ray drives work.
+- macOS 13 or newer on Apple silicon or Intel, with an optical drive. External USB Blu-ray drives work; see [Drives](docs/drives.md) for 4K discs and drives others have reported.
 - [MakeMKV](https://www.makemkv.com/download/). It has its own license, so it isn't bundled, and Homebrew's MakeMKV package is disabled, so download it from the MakeMKV site and drag it to Applications. Register it in the app; a free beta key is posted on the MakeMKV forum.
 - Optional: the [MKVToolNix app](https://mkvtoolnix.download/downloads.html#macosx), to split TV titles that hold several episodes. Drag it into Applications; disc-autorip finds it there. Without it, such titles are kept whole and go to the review folder.
 - Optional: [FFmpeg](https://ffmpeg.org/download.html#build-mac), for recovery tier 4. Download the `ffmpeg` program and put it in the tools folder (the setup list has a button that opens it). Without it, tier 4 is skipped.
@@ -63,7 +65,7 @@ On Linux (tested on Ubuntu and Debian; other distributions need the same tools):
 
 - An optical drive (`/dev/sr0`), and Python 3.10 or newer.
 - MakeMKV for Linux, built from `makemkv-oss` and `makemkv-bin` as described in the [MakeMKV forum](https://forum.makemkv.com/forum/viewtopic.php?f=3&t=224), or from your distribution's packages.
-- `sudo apt install mkvtoolnix gddrescue ffmpeg libsecret-tools libnotify-bin udisks2 eject`. The setup check names any that are missing.
+- `sudo apt install mkvtoolnix gddrescue ffmpeg libsecret-tools libnotify-bin udisks2 eject faketime`. The setup check names any that are missing. `faketime` is only for the warning a week before MakeMKV's key expires.
 - To read a damaged disc directly (recovery tier 3), your user has to be in the drive's group, usually `cdrom`: `sudo usermod -aG cdrom $USER`, then log out and back in.
 
 ## Install
@@ -163,8 +165,10 @@ Discs in a set are often labelled `SHOW_S1_D1`, `SHOW_S1_D2` and so on. When you
 
 Most movie discs need no name: autorip uses the disc's name, or looks it up on TMDB when a key is saved, and checks the year. When that isn't enough, name the disc the same way as a TV disc. The form also lets you:
 
-- **Which title on the disc is the movie**, for when a disc hides the film among many look-alike titles. autorip already tries to find the real one by its playback order; if it isn't sure, the disc goes to review and you get a notification with a button that opens this form.
+- **Which title on the disc is the movie**, for when a disc hides the film among many look-alike titles. autorip already tries to find the real one by its playback order; if it isn't sure, it asks. The disc stays in the drive (and isn't read again) until you pick one: at the top of the settings screen, which lists each title's playlist, length, audio languages and whether it plays in order, from the notification on your phone, or with **Movie title** in Home Assistant.
 - **Versions of the film**, for when a disc has a theatrical and an extended cut. They're saved side by side as `Title (Year) {edition-Extended}.mkv` for Plex, or `Title (Year) - Extended.mkv` for Jellyfin, which you choose under **Telling movies from TV**.
+
+**Short features.** A title shorter than **Shortest movie** (45 minutes, under **Telling movies from TV**) is normally an extra. On a disc with no title that long and no episodes, such as a 22-minute LEGO or holiday special, the longest title is ripped as the movie when it is at least **Shortest short feature** (15 minutes) and clearly the main program: half again as long as every other title and twice its size. If no title clearly is, the disc waits and asks which title is the movie, as above. A disc with nothing that long isn't ripped; to rip its longest title anyway, name it. A disc skipped by an earlier version is looked at again when you put it back in.
 
 Names are saved in `overrides.tsv`, one disc per line, which you can also edit by hand. See `overrides.example.tsv`.
 
@@ -252,7 +256,9 @@ Tier 4 output can have a glitch, a frozen frame or a few missing seconds near th
 
 ## Media servers
 
-Under **Where rips go**, **Tell Plex or Emby about new rips** takes the server's address and a token (saved in the keychain). After each disc, autorip asks the server to scan its libraries, so new rips show up straight away. Jellyfin works the same way and has its own setting.
+Under **Where rips go**, **Tell Plex, Emby or Kodi about new rips** takes the server's address and a token (saved in the keychain; for Kodi, its web server's user and password). After each disc, autorip asks the server to scan its libraries, so new rips show up straight away. **Test** asks them all now and says what each answered. Jellyfin works the same way and has its own setting.
+
+Kodi scans its own video sources, so one of them has to be the library folder, and **Allow remote control via HTTP** has to be on (Kodi's Settings, Services, Control).
 
 ## Home Assistant
 
@@ -260,7 +266,7 @@ Under **Where rips go**, **Tell Plex or Emby about new rips** takes the server's
 
 [![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FTeebooTed%2Fdisc-autorip%2Fblob%2Fmain%2Fpackaging%2Fhome-assistant%2Fdisc_autorip_notifications.yaml)
 
-It needs an MQTT broker; on Home Assistant OS that's the Mosquitto add-on. [docs/home-assistant.md](docs/home-assistant.md) walks through the whole setup.
+It needs an MQTT broker; on Home Assistant OS that's the Mosquitto add-on. [docs/home-assistant.md](docs/home-assistant.md) walks through the whole setup, and has a [dashboard card](packaging/home-assistant/dashboard_card.yaml) to paste in. New versions of disc-autorip show in Home Assistant's update list (Settings, Updates), and a **MakeMKV key** sensor says when the key runs out.
 
 ## Overnight upkeep
 
@@ -303,6 +309,7 @@ python3 autorip.py --settings          # the settings screen
 python3 autorip.py --check             # what's installed and configured
 python3 autorip.py --selftest          # try every part for real, no disc needed (--no-notify to skip the test notification)
 python3 autorip.py --diagnostics       # a zip for bug reports, with personal details replaced
+python3 autorip.py --disc-report       # how the last disc's titles looked and what was picked (or --disc-report FP)
 python3 autorip.py --install-agent     # install or reinstall the background job
 python3 autorip.py --uninstall-agent   # remove it
 python3 autorip.py --build-hold        # build the hold_disc helper
@@ -340,7 +347,7 @@ python3 autorip.py --eject             # refuses while a rip is running
 |---|---|
 | `autorip.py` | The command. The background job runs it each time a volume mounts, and every 60 seconds for discs that don't mount. |
 | `disc_autorip/` | The ripper itself, one module per job. See "Working on the code". |
-| `autorip_settings.py`, `ui/` | The settings screen: a local web page served only to this Mac. |
+| `autorip_settings.py`, `ui/` | The settings screen and the dashboard: local web pages served only to this Mac. |
 | `config.ini` | Your settings, created from `config.example.ini` the first time you save. This and the rows below live in the data folder. |
 | `overrides.tsv` | Your disc names. |
 | `tools/hold_disc.c` | The helper that keeps a disc in the drive while the screen is locked. |
@@ -360,6 +367,10 @@ python3 autorip.py --eject             # refuses while a rip is running
 ## Troubleshooting
 
 **Home Assistant says "No route to host" but the address is right.** macOS's Local Network privacy setting is blocking the background job. With disc-autorip.app, run **Check permissions** in the setup list and allow disc-autorip. With Homebrew or a clone, the most reliable fix is the menu-bar app: it sends the push itself, and macOS asks once whether to allow it. Reinstalling the background job (the settings screen, or `--install-agent`) sets up the network helpers, which send the push with `/usr/bin/curl` from outside Python; `logs/autorip.log` then says "sent by the Home Assistant sender". Failed pushes are kept in `state/ha_spool_failed/`.
+
+**The wrong titles were ripped** (an extra instead of the film, a film taken for TV, or the other way round). Pick the disc under **Name a disc**, choose **Save disc report**, and attach the file to a [Wrong titles picked](../../issues/new?template=wrong_titles.md) issue, saying which titles it should have ripped. The report holds only the disc's title lengths and layout. It becomes a test case, so that disc keeps working in later versions. To get the disc right now, name it as a movie or TV show in the same form.
+
+**Discs stopped ripping, and the log says MakeMKV's key expired.** The free beta key lasts a month or two, and MakeMKV deletes it when it runs out (in our tests, at midnight UTC at the start of the last day of the month the forum names). Paste the current key from the [MakeMKV forum](https://forum.makemkv.com/forum/viewtopic.php?t=1053) into MakeMKV (Help, Register), or into the add-on's options or `MAKEMKV_KEY` in Docker, then put the disc back in. A purchased key never expires.
 
 **A disc isn't picked up again after I fixed something.** Each disc is remembered once it's handled, including failures and "not enough space". Pick it under **Name a disc** and save with **Rip this disc again now** turned on. Or remove its line from `state/processed.json`.
 
@@ -382,13 +393,31 @@ docker run -d --name disc-autorip --restart unless-stopped --device /dev/sr0 --d
 ```
 
 [docs/docker.md](docs/docker.md) covers finding the drive, Compose, a library on a NAS, Home Assistant and
-recovery tier 3. Home Assistant OS (Green, Yellow) runs only add-ons; an add-on built on this image is planned.
+recovery tier 3.
+
+### Home Assistant add-on
+
+On Home Assistant OS (Green, Yellow, and the OS on a Pi or PC) the same image runs as an add-on, with the drive
+plugged into Home Assistant itself. It opens from the sidebar, connects to Home Assistant's Mosquitto broker by
+itself, and saves rips to Home Assistant's media folder or to a NAS added under **Settings**, **System**,
+**Storage**.
+
+[![Add the repository to your Home Assistant.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FTeebooTed%2Fdisc-autorip)
+
+Or add `https://github.com/TeebooTed/disc-autorip` under **Settings**, **Add-ons**, **Add-on store**, the menu,
+**Repositories**. Then install **Disc Autorip**; its **Documentation** tab walks through the rest
+([packaging/home-assistant/addon/DOCS.md](packaging/home-assistant/addon/DOCS.md)).
 
 ## Releasing
 
-Push a tag like `v1.2.0`. The `release` workflow runs the tests, then builds the app for Apple silicon and Intel with `packaging/macos/build.sh`, signs it with your Developer ID, notarizes and staples it, and attaches the `.dmg` files to the GitHub release. It needs these repository secrets: `MACOS_CERT_P12` (base64 of your Developer ID Application certificate as .p12), `MACOS_CERT_PASSWORD`, and an App Store Connect API key as `NOTARY_KEY_P8` (base64 of the .p8), `NOTARY_KEY_ID` and `NOTARY_ISSUER_ID`. To build on your own Mac: `SIGN_IDENTITY="Developer ID Application: …" NOTARY_PROFILE=… packaging/macos/build.sh 1.2.0 arm64`. Without `SIGN_IDENTITY` the build is only ad-hoc signed. macOS ties privacy permissions to that exact build, so run **Check permissions** again after every ad-hoc rebuild.
+Push a tag like `v1.2.0`. The `release` workflow runs the tests, then builds the app for Apple silicon and Intel with `packaging/macos/build.sh`, signs it with your Developer ID, notarizes and staples it, and attaches the `.dmg` files to the GitHub release. It needs these repository secrets: `MACOS_CERT_P12` (base64 of your Developer ID Application certificate as .p12), `MACOS_CERT_PASSWORD`, and an App Store Connect API key as `NOTARY_KEY_P8` (base64 of the .p8), `NOTARY_KEY_ID` and `NOTARY_ISSUER_ID`. To build on your own Mac: `SIGN_IDENTITY="Developer ID Application: …" NOTARY_PROFILE=… packaging/macos/build.sh 1.2.0 arm64`. Without `SIGN_IDENTITY` the build is only ad-hoc signed. Until the signing secrets are added, a tag still makes the release (the Docker image and the add-on don't need them) with a note that the Mac app isn't attached. A tag with a hyphen, like `v1.1.0-rc1`, is made a pre-release, which the update check never offers. macOS ties privacy permissions to that exact build, so run **Check permissions** again after every ad-hoc rebuild.
 
-The same tag runs the `docker` workflow, which publishes the image for amd64 and arm64 to `ghcr.io/<owner>/disc-autorip` with the version's tags and `latest`. It needs no secrets. After the first one, make the package public in its GitHub package settings.
+The add-on's version (`packaging/home-assistant/addon/config.yaml`) must match `__version__` in `disc_autorip/config.py` (the test workflow checks), because Home Assistant pulls the image tagged with the add-on's version. Home Assistant offers the update as soon as the change is on `main`, so push the tag with it: the image is published a few minutes later. To try an add-on change first, push it to a branch with a test version such as `1.1.0-rc1`, tag `v1.1.0-rc1`, and add the repository in Home Assistant as `https://github.com/TeebooTed/disc-autorip#that-branch`. Home Assistant
+pulls the image without signing in to GitHub, so the first time an image is published (the rc tag, if you start
+with one), make the `disc-autorip` package public before installing: your profile's **Packages** tab, the package,
+**Package settings**, **Change visibility**.
+
+The same tag runs the `docker` workflow, which publishes the image for amd64 and arm64 to `ghcr.io/<owner>/disc-autorip` with the version's tags and `latest`. It needs no secrets. After the first one, make the package public in its GitHub package settings (see above).
 
 ## Reporting a bug
 
@@ -421,6 +450,14 @@ The ripper is the `disc_autorip` package, in roughly the order a disc goes throu
 Modules refer to each other by module name, for example `library.copy_to_nas(...)`, so a test can replace a function in one place. `tests/_support.py` loads a fresh copy of the package against a temporary data folder.
 
 To release, update `__version__` in `disc_autorip/config.py`, commit, and run `packaging/release.sh <version>`. It tags the release, fetches GitHub's source archive, and writes the Homebrew formula into your `homebrew-tap` clone.
+
+## The dashboard's styles
+
+`ui/dashboard.html` uses [Tailwind CSS](https://tailwindcss.com) classes. The styles it needs are built into `ui/dashboard.css`, which is committed, so the app needs no build step or internet connection. After changing classes in the page, rebuild it (needs Node.js and npm; Tailwind is fetched into a temporary folder):
+
+```sh
+tools/build-dashboard-css.sh
+```
 
 ## Tests
 

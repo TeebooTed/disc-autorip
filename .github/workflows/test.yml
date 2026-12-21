@@ -139,3 +139,22 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/)" = 200
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/api/state)" = 403
           kill %1
+
+  addon:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: The add-on's version goes with the package's
+        # Home Assistant pulls the image tagged with the add-on's version, and the docker workflow tags images with
+        # the release tag, so they must agree. A test version may add a suffix (1.1.0-rc1).
+        run: |
+          v="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' disc_autorip/config.py)"
+          a="$(sed -n 's/^version: "\(.*\)"$/\1/p' packaging/home-assistant/addon/config.yaml)"
+          echo "package $v, add-on $a"
+          case "$a" in "$v"|"$v"-*) ;; *) echo "::error::add-on version $a doesn't match $v"; exit 1 ;; esac
+
+      - name: Lint the add-on
+        uses: frenck/action-addon-linter@v2
+        with:
+          path: packaging/home-assistant/addon

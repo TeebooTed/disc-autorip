@@ -1,0 +1,30 @@
+# Changelog
+
+## 1.1.0
+
+- A disc whose main program is shorter than 45 minutes (a 22-minute special) is ripped when that title clearly stands
+  out, and asks which title it is when it doesn't, instead of being skipped. A disc skipped this way before is looked
+  at again when it's put back in.
+- A dashboard page (**Dashboard**, at the top of the Disc Autorip page): the rip in progress, discs waiting for you
+  with a Rip button for each look-alike title, upgrade questions, recent discs, history and the main switches.
+- A disc you named is no longer stopped by a near match to a different library film, and the Disc name box no
+  longer falls back to an older disc while another one is in the drive.
+- First version of the add-on, for Home Assistant Green, Yellow and every other Home Assistant OS machine (64-bit
+  ARM and Intel/AMD).
+- Warns in its log and checklist when the library or staging is on Home Assistant's own small storage.
+- Finds drives on /dev/sr0-sr3 and /dev/sg0-sg15, and gives a rip being stopped 40 seconds to close its files.
+- A drive plugged in while the add-on runs is picked up within a minute (on newer installs, by restarting the
+  add-on once, between discs).
+- Warns a week before MakeMKV's key expires, and says clearly when it has (also a MakeMKV key sensor).
+- Save disc report, for a disc whose titles were picked wrong.
+- Kodi is told to rescan after a rip, like Jellyfin, Plex and Emby; a Test button asks them all.
+- The phone notification blueprint lets you choose which notifications to send, and a page to open on tap.
+- The Home Assistant connection no longer drops every 90 seconds during a rip.
+- A disc that asks which title is the movie, or needs a name, is answered from Home Assistant: the **Waiting for
+  you** sensor says why and lists the look-alike titles (playlist, length, audio, plays in order or not), **Movie
+  title** and **Disc name** answer it, the phone notification has Rip title buttons and opens the add-on's page.
+  While it waits, it isn't read again every few minutes.
+- A film whose name has a library film's name in the middle ("The LEGO Batman Movie", "Batman") is no longer taken for
+  that film; with a series or studio name in front ("Disney's Frozen") it is asked about. A film with a different
+  year, also the year of the film inside a folder named without one, is a different film. A drive unplugged and
+  plugged in again restarts the add-on again.
