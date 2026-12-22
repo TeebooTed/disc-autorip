@@ -1402,7 +1402,7 @@ function renderWaiting() {
       catch (e) { toast(e.message, "bad"); }
     };
     if (d.result === "needs-films") {
-      // Several different films films are named and filed on its own, or left out.
+      // Several different films: each one is named and filed on its own, or left out.
       const tl = document.createElement("ul"); tl.className = "cands";
       for (const c of d.candidates || []) {
         const ci = document.createElement("li"), t = document.createElement("p"); t.textContent = filmLine(c);

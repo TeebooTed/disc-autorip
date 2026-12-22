@@ -118,21 +118,21 @@ class Flow(unittest.TestCase):
         self.assertFalse(self.A.run.waiting_on_user(read_json(f"{self.T}/processed.json")[fp]))
         st = self.run_disc(GROOVE)
         self.assertEqual(self.ripped, [0])
-        self.assertEqual((self.copied, ["The Emperor's New Groove (2000)/The Emperor's New Groove (2000).mkv"])
+        self.assertEqual(self.copied, ["The Emperor's New Groove (2000)/The Emperor's New Groove (2000).mkv"])
         self.assertEqual(st[fp]["result"], "films-next"); self.assertEqual(self.ejects, 0)
         self.assertEqual((st[fp]["titles_ripped"], st[fp]["titles_left"]), ([0], [1]))
         st = self.run_disc(GROOVE)                          # the next pass asks about the film still to name
         self.assertEqual(st[fp]["result"], "needs-films")
         self.assertEqual([t["id"] for t in st[fp]["candidates"]], [1])
         self.assertIn("title(s) 0 ripped", self.notes[-1][1])
-        ok, msg = S.answer_disc(fp, title_number=1, name="Kronk's New Groove (2005)")
+        ok, msg = S.answer_disc(fp, title_number=1, name="Kronk's New Groove (2005)")
         self.assertTrue(ok, msg)
         with open(self.ov) as f: self.assertIn("FILMS: 0=The Emperor's New Groove (2000) | 1=Kronk's New Groove (2005)", f.read())
         st = self.run_disc(GROOVE)
-        self.assertEqual((self.ripped, [0, 1])
-        self.assertEqual((self.copied[1], "Kronk's New Groove (2005)/Kronk's New Groove (2005).mkv")
-        self.assertEqual((st[fp]["result"], "ripped"); self.assertEqual(self.ejects, 1)
-        self.assertEqual(((st[fp]["titles_ripped"], st[fp]["titles_left"]), ([0, 1], []))
+        self.assertEqual(self.ripped, [0, 1])
+        self.assertEqual(self.copied[1], "Kronk's New Groove (2005)/Kronk's New Groove (2005).mkv")
+        self.assertEqual(st[fp]["result"], "ripped"); self.assertEqual(self.ejects, 1)
+        self.assertEqual((st[fp]["titles_ripped"], st[fp]["titles_left"]), ([0, 1], []))
         with open(f"{self.A.config.STATE_DIR}/history.jsonl") as f:
             self.assertEqual([json.loads(x)["result"] for x in f], ["needs-films", "ripped", "needs-films", "ripped"])
 
@@ -158,11 +158,11 @@ class Flow(unittest.TestCase):
         self.assertEqual((len(self.notes), self.ripped, st[fp]["result"]), (n, [0], "ripped"))
         self.A.drive.tray_emptied()                         # put back later: the film left out is offered again
         st = self.run_disc(GROOVE)
-        self.assertEqual((st[fp]["result"], "needs-films")
+        self.assertEqual(st[fp]["result"], "needs-films")
         self.assertEqual([c["id"] for c in st[fp]["candidates"]], [1]); self.assertEqual(self.ripped, [0])
 
     def test_cinderella_double_feature_isnt_a_dead_end(self):
-        """Its name nearly matches Cinderella (1950) |in the library: before, it stopped as "ambiguous" with nothing
+        """Its name nearly matches Cinderella (1950) in the library: before, it stopped as "ambiguous" with nothing
 to answer. Now each film gets its own name, and a film named for this disc isn't stopped by the near match."""
         os.makedirs(f"{self.T}/lib/Movies/Cinderella (1950)")
         write(f"{self.T}/lib/Movies/Cinderella (1950)/Cinderella (1950).mkv", "x")
