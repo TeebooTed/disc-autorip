@@ -24,6 +24,7 @@ from . import config, host, mkvkey, mqtt
 LOCK = os.path.join(config.STATE_DIR, "mqtt.lock")
 OUTBOX = os.path.join(config.STATE_DIR, "ha_outbox")
 STATUS_FILE = os.path.join(config.STATE_DIR, "mqtt_status.json")
+NODE_FILE = os.path.join(config.STATE_DIR, "mqtt_node_id")      # the node id made when node_id is blank
 HISTORY = os.path.join(config.STATE_DIR, "history.jsonl")   # history.HISTORY_FILE
 
 DEFAULTS = {"enabled": "false", "host": "", "port": "1883", "username": "", "password_keychain_service": "mqtt-password",
@@ -67,12 +68,37 @@ def settings():
     s["discovery_prefix"] = s["discovery_prefix"].strip("/") or "homeassistant"
     return s
 
+def clean_node_id(raw):
+    return re.sub(r"[^a-z0-9_]+", "_", (raw or "").lower()).strip("_")
+
+_kept_node = None
+
 def node_id(configured=""):
-    # A container's host name changes every time it is recreated (an update), which would make a new device in
-    # Home Assistant each time: there, one fixed id. Set node_id to tell two of them apart.
-    default = "disc_autorip" if host.CONTAINER else "disc_autorip_" + (socket.gethostname().split(".")[0] or "mac")
-    raw = configured or default
-    return re.sub(r"[^a-z0-9_]+", "_", raw.lower()).strip("_") or "disc_autorip"
+    """The MQTT node id: Home Assistant's device for this install, in every entity's id and topic. A new one makes
+    a new device, and every entity of the old one shows Unavailable.
+    Set in config.ini: that. Left blank: made once and kept in state/mqtt_node_id, so a host name that changes (a
+    router's DNS turning OfficeMini into Office-Mac-mini.local, 2026-12-22) never makes a new device.
+    The first time, it is the id the bridge last connected with (state/mqtt_status.json), so an install whose host
+    name already changed keeps its device; else disc_autorip_<host name>. A container's host name changes each
+    time it's recreated, so there it is plain disc_autorip. Once made, it isn't made again while running, also when
+    the file can't be written or is removed."""
+    global _kept_node
+    if clean_node_id(configured): return clean_node_id(configured)
+    if _kept_node: return _kept_node
+    try:
+        with open(NODE_FILE) as f: kept = clean_node_id(f.read())
+    except OSError: kept = ""
+    if not kept:
+        made = "disc_autorip" if host.CONTAINER else "disc_autorip_" + (socket.gethostname().split(".")[0] or "mac")
+        kept = clean_node_id(read_status().get("node")) or clean_node_id(made) or "disc_autorip"
+        try:
+            os.makedirs(config.STATE_DIR, exist_ok=True)
+            tmp = NODE_FILE + ".tmp"
+            with open(tmp, "w") as f: f.write(kept + "\n")
+            os.replace(tmp, NODE_FILE)
+        except OSError: pass
+    _kept_node = kept
+    return kept
 
 def enabled():
     return settings()["enabled"]

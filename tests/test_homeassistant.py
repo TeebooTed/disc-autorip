@@ -92,7 +92,53 @@ class Discovery(Base):
         self.assertGreater(len(c.sent) - n, 15)
         b.on_message("homeassistant/status", b"offline")      # nothing to do when HA goes away
 
+    def restart(self):
+        self.ha._kept_node = None                      # a new process: only what's on disk is remembered
+
+    def test_a_blank_node_id_is_made_once_and_kept(self):
+        """2026-12-22: a router's DNS change turned the Mac's host name OfficeMini into
+        Office-Mac-mini.local; with node_id blank, a new device appeared and all 26 entities of the old one
+        showed Unavailable. The id is now made once and kept."""
+        self.restart()
+        with mock.patch("socket.gethostname", return_value="OfficeMini"):
+            self.assertEqual(self.ha.node_id(""), "disc_autorip_officemini")
+        with open(self.ha.NODE_FILE) as f: self.assertEqual(f.read().strip(), "disc_autorip_officemini")
+        with mock.patch("socket.gethostname", return_value="Office-Mac-mini.local"):
+            self.assertEqual(self.ha.node_id(""), "disc_autorip_officemini")        # same run
+            self.restart()
+            self.assertEqual(self.ha.node_id(""), "disc_autorip_officemini")        # after a restart
+            self.assertEqual(self.ha.node_id("drive_2"), "drive_2")                      # set: that, not kept
+        with open(self.ha.NODE_FILE) as f: self.assertEqual(f.read().strip(), "disc_autorip_officemini")
+
+    def test_an_install_whose_host_name_already_changed_keeps_its_device(self):
+        """Updated after the host name changed: the id the bridge last connected with, not the new host name."""
+        self.restart()
+        self.ha.write_status(connected=True, error="", node="disc_autorip_officemini", host="ha.local")
+        with mock.patch("socket.gethostname", return_value="Office-Mac-mini.local"):
+            self.assertEqual(self.ha.node_id(""), "disc_autorip_officemini")
+
+    def test_the_id_holds_while_running_when_its_file_goes(self):
+        self.restart()
+        with mock.patch("socket.gethostname", return_value="first"):
+            self.assertEqual(self.ha.node_id(""), "disc_autorip_first")
+        os.remove(self.ha.NODE_FILE)
+        with mock.patch("socket.gethostname", return_value="second"):
+            self.assertEqual(self.ha.node_id(""), "disc_autorip_first")
+
+    def test_the_bridge_uses_the_kept_id(self):
+        self.restart()
+        write(self.ha.NODE_FILE, "disc_autorip_officemini\n")
+        cfg = self.A.pkg.config.CONFIG_FILE
+        with open(cfg) as f: text = f.read()
+        write(cfg, text.replace("node_id = test_node\n", "node_id =\n"))
+        with mock.patch("socket.gethostname", return_value="Office-Mac-mini.local"):
+            s = self.ha.settings()
+        self.assertEqual(s["node_id"], "disc_autorip_officemini")
+        c = FakeClient(); self.ha.Bridge(s, c).start()
+        self.assertTrue(c.last("homeassistant/select/disc_autorip_officemini/movie_title/config"))
+
     def test_node_id_is_safe_for_topics(self):
+        self.restart()
         self.assertEqual(self.ha.node_id("Matt's Mac-mini.local"), "matt_s_mac_mini_local")
         with mock.patch("socket.gethostname", return_value="Mac-Mini.local"):
             self.assertEqual(self.ha.node_id(""), "disc_autorip_mac_mini")

@@ -37,6 +37,20 @@ def video_info(t):
                 "codec": st.get(7) or st.get(6) or st.get(5) or ""}
     return {}
 
+# SINFO attributes kept for each stream, for disc reports: type, name, language code and name, codec (id, short,
+# long), bit rate, channels, sample rate, size, flags (MakeMKV's: default, forced, ...), metadata language, channel
+# layout. Enough to tell which of a short's localized playlists is the English one.
+STREAM_KEEP = (1, 2, 3, 4, 5, 6, 7, 13, 14, 17, 19, 22, 28, 30, 40)
+
+def stream_info(t):
+    """The title's streams in disc order, each {attribute number (as text): value} of STREAM_KEEP."""
+    return [{str(k): v for k, v in sorted(st.items()) if k in STREAM_KEEP}
+            for _, st in sorted((t.get("streams") or {}).items())]
+
+def title_info(t):
+    """Every TINFO attribute MakeMKV gave for the title, {number (as text): value}."""
+    return {str(k): v for k, v in sorted((k, v) for k, v in t.items() if isinstance(k, int))}
+
 def summarize_titles(titles):
     out = []
     for tid, t in titles.items():
@@ -46,7 +60,7 @@ def summarize_titles(titles):
                     "seg_order": [int(x) for x in re.findall(r"\d+", t.get(26, ""))],
                     "audio_langs": frozenset((st.get(3) or "").lower() for st in t.get("streams", {}).values()
                                              if (st.get(1) or "").lower().startswith("audio") and st.get(3)),
-                    "video": video_info(t)})
+                    "video": video_info(t), "tinfo": title_info(t), "stream_info": stream_info(t)})
     return sorted(out, key=lambda x: (x["secs"], x["bytes"]), reverse=True)
 
 # A season in the label means TV. "Disc 2", "Vol. 1" and "Episode IV" are also on plenty of film discs (combo packs,

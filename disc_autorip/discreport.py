@@ -24,7 +24,10 @@ def _path(fp):
 def _title(t):
     return {"id": t["id"], "secs": t.get("secs", 0), "bytes": t.get("bytes", 0), "chapters": t.get("chapters", 0),
             "file": t.get("file", ""), "name": t.get("name", ""), "seg_order": list(t.get("seg_order") or []),
-            "audio_langs": sorted(t.get("audio_langs") or []), "video": t.get("video") or {}}
+            "audio_langs": sorted(t.get("audio_langs") or []), "video": t.get("video") or {},
+            # MakeMKV's own fields and the streams in order (audio order, default flags, track names), for discs
+            # whose titles differ only there, such as a short's English, French and Spanish playlists
+            "tinfo": t.get("tinfo") or {}, "stream_info": t.get("stream_info") or []}
 
 def picked_ids(kind, main):
     if kind == "movie" and main: return [main["id"]]

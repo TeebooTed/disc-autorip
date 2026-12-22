@@ -51,6 +51,28 @@ class Reports(unittest.TestCase):
         self.assertNotIn(self.T, text)                                     # no paths
         self.assertEqual(R.report()["label"], "THE_WIRE_S1_D1")            # the last disc read
 
+    def test_keeps_makemkvs_title_fields_and_the_audio_order(self):
+        """For shorts collections: a short's English, French and Spanish playlists can differ only in their title
+        cards and the order of their audio tracks, which the report kept as a sorted set before."""
+        R, det = self.A.discreport, self.A.detect
+        text = "\n".join([
+            'CINFO:2,0,"Shorts Collection"',
+            'TINFO:0,2,0,"Shorts Collection"', 'TINFO:0,9,0,"0:06:12"', 'TINFO:0,11,0,"1200000000"',
+            'TINFO:0,26,0,"40,7,41"', 'TINFO:0,28,0,"fra"', 'TINFO:0,29,0,"French"',
+            'SINFO:0,0,1,6201,"Video"', 'SINFO:0,0,19,0,"1920x1080"',
+            'SINFO:0,1,1,6202,"Audio"', 'SINFO:0,1,3,0,"fra"', 'SINFO:0,1,14,0,"6"', 'SINFO:0,1,22,0,"1"',
+            'SINFO:0,2,1,6202,"Audio"', 'SINFO:0,2,3,0,"eng"', 'SINFO:0,2,14,0,"8"', 'SINFO:0,2,30,0,"DTS-HD MA Surround 7.1 English"',
+            'SINFO:0,2,999,0,"not kept"'])
+        _, _, titles = det.parse_robot(text)
+        tlist = det.summarize_titles(titles)
+        self.save("SHORTS|Shorts Collection|1|372|1", "SHORTS", tlist)
+        t = R.report("SHORTS|Shorts Collection|1|372|1")["titles"][0]
+        self.assertEqual((t["tinfo"]["28"], t["tinfo"]["26"]), ("fra", "40,7,41"))
+        self.assertEqual([s.get("3") for s in t["stream_info"]], [None, "fra", "eng"])          # in disc order
+        self.assertEqual(t["stream_info"][1]["22"], "1")
+        self.assertEqual(t["stream_info"][2], {"1": "Audio", "3": "eng", "14": "8", "30": "DTS-HD MA Surround 7.1 English"})
+        self.assertEqual(t["audio_langs"], ["eng", "fra"])
+
     def test_replay_uses_the_reports_settings(self):
         R = self.A.discreport
         self.save("SHORT|Short|2|2400|1", "SHORT", tl(title(1, 40), title(2, 30)))
