@@ -572,6 +572,8 @@ details[open] > summary { margin-bottom: 12px; }
           <option value="keep">As ripped</option><option value="forced">Forced only (signs, foreign-language lines)</option>
           <option value="first">The first wanted language</option><option value="none">None</option></select>
         <span class="help">The first audio language above also becomes the default audio. The file is edited in place.</span></label>
+      <label class="field"><span>Default audio when no languages are listed</span><input type="text" class="mono" data-id="tracks.default_audio" placeholder="eng" autocomplete="off" style="width:90px">
+        <span class="help">Its main track plays first, not a commentary, even when the disc flags a dubbed track as its default. Empty leaves the disc's own default.</span></label>
     </section>
 
     <!-- overnight upkeep -->
@@ -609,6 +611,11 @@ details[open] > summary { margin-bottom: 12px; }
         <div class="seg" role="radiogroup" aria-label="Editions">
           <label><input type="radio" name="editions" value="longest" data-id="movies.editions"><span>Rip the longest</span></label>
           <label><input type="radio" name="editions" value="both" data-id="movies.editions"><span>Rip every edition</span></label>
+        </div></label>
+      <label class="field"><span>Discs with two or more different films (double features)</span>
+        <div class="seg" role="radiogroup" aria-label="Several films">
+          <label><input type="radio" name="multiple_films" value="ask" data-id="movies.multiple_films"><span>Ask me to name each</span></label>
+          <label><input type="radio" name="multiple_films" value="longest" data-id="movies.multiple_films"><span>Rip the longest only</span></label>
         </div></label>
       <label class="field" id="ed-naming"><span>Edition names</span>
         <select data-id="movies.edition_naming"><option value="plex">Plex: Title (Year) {edition-Extended}</option><option value="jellyfin">Jellyfin: Title (Year) - Extended</option></select></label>
@@ -956,7 +963,7 @@ $("#lib-test").addEventListener("click", async () => {
 const RESULT = {
   "needs-name": ["Needs a name", "attn"], "tv-review": ["In review folder", "attn"], "tv-partial": ["Some episodes failed", "bad"],
   "tv-ripped": ["Filed", "done"], "ripped": ["Filed", "done"], "present": ["Already had it", "done"],
-  "rip-failed": ["Failed", "bad"], "deferred-recovery": ["Finishing tonight", "attn"], "needs-title": ["Which title?", "attn"], "no-space": ["Out of space", "bad"], "nas-stalled": ["Copy stalled", "bad"],
+  "rip-failed": ["Failed", "bad"], "deferred-recovery": ["Finishing tonight", "attn"], "needs-title": ["Which title?", "attn"], "needs-films": ["Name the films", "attn"], "films-next": ["Next film", "attn"], "no-space": ["Out of space", "bad"], "nas-stalled": ["Copy stalled", "bad"],
   "nas-down": ["Library offline", "bad"], "ambiguous": ["Needs a name", "attn"], "unknown": ["Library unreadable", "bad"],
   "no-name": ["Needs a name", "attn"], "no-feature": ["Nothing to rip", ""], "skip-override": ["Skipped", ""],
   "needs-recovery": ["Needs recovery", "attn"], "needs-retry": ["Failed: put it back in", "bad"],
@@ -1371,8 +1378,14 @@ function renderNeeds() {
     f.className = "quiet"; li.append(t, ...extra, f); ul.appendChild(li);
   }
 }
-const WAITING = { "needs-title": "Which title is the movie?", "needs-name": "Which film is it?", "no-name": "Needs a name",
+const WAITING = { "needs-title": "Which title is the movie?", "needs-films": "Which films are on this disc?",
+                  "needs-name": "Which film is it?", "no-name": "Needs a name",
                   "ambiguous": "Already in the library?", "unknown": "Couldn't check the library" };
+function filmLine(c) {
+  // "Title 1: 1h 15m, 20 chapters, 20.5 GB, 00801.mpls, English, French"
+  const bits = [c.length || `${c.minutes} min`, `${c.chapters || 0} chapters`, `${c.gb} GB`, c.playlist, (c.audio || []).slice(0, 3).join(", ")];
+  return `Title ${c.id}: ` + bits.filter(Boolean).join(", ");
+}
 function renderWaiting() {
   // Discs that wait for a title or a name: answered here, or on the Disc Autorip page in Home Assistant.
   const w = (S.discs || []).filter(d => WAITING[d.result]).sort((a, b) => (b.in_tray - a.in_tray) || b.when.localeCompare(a.when)).slice(0, 3);
@@ -1388,7 +1401,20 @@ function renderWaiting() {
             renderDiscs(); renderSaved(); renderAsk(); toast(r.message); }
       catch (e) { toast(e.message, "bad"); }
     };
-    if (d.result === "needs-title") {
+    if (d.result === "needs-films") {
+      // Several different films films are named and filed on its own, or left out.
+      const tl = document.createElement("ul"); tl.className = "cands";
+      for (const c of d.candidates || []) {
+        const ci = document.createElement("li"), t = document.createElement("p"); t.textContent = filmLine(c);
+        const f = document.createElement("form"), inp = document.createElement("input");
+        inp.placeholder = "This film's name, like Kronk's New Groove (2005)"; inp.setAttribute("aria-label", `Name for title ${c.id}`);
+        const save = document.createElement("button"); save.className = "primary"; save.textContent = "Save and rip";
+        const skip = btn("Don't rip", answer({ title: c.id, skip: true })); skip.className = "quiet";
+        f.append(inp, " ", save, " ", skip); f.addEventListener("submit", e => { e.preventDefault(); answer({ title: c.id, name: inp.value })(); });
+        ci.append(t, f); tl.appendChild(ci);
+      }
+      li.append(tl);
+    } else if (d.result === "needs-title") {
       const tl = document.createElement("ul"); tl.className = "cands";
       for (const c of d.candidates || []) {
         const ci = document.createElement("li"), t = document.createElement("span"); t.textContent = c.text || `Title ${c.id}`;

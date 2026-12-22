@@ -43,7 +43,8 @@ FINISHED_TYPES = list(FINISHED) + ["failed"]
 ATTENTION = {"needs-name", "no-name", "ambiguous", "needs-title", "unknown"}
 NOTIFY_TYPES = ["info", "attention", "question"]
 PHONE_ACTIONS = {"upgrade": ("UPGRADE", "Upgrade"), "keep": ("KEEP", "Keep library copy"), "rip_again": ("RIPAGAIN", "Rip again")}
-NO_DISC = "none"            # the title select and waiting sensor when no disc waits
+NO_DISC = "none"
+SKIP_FILM = "Don't rip title {}"   # a Movie title option for a disc with several films            # the title select and waiting sensor when no disc waits
 TITLE_BUTTONS = 2           # phone buttons for the likeliest look-alike titles (phones show up to 3 buttons)
 
 def finished_type(result):
@@ -247,8 +248,12 @@ def entities(t, options=None):
 def title_options(waiting):
     """The Movie title select's options, from the waiting attributes: "none", then a line per look-alike title of
     the disc that waits."""
-    if (waiting or {}).get("result") != "needs-title": return [NO_DISC]
-    return [NO_DISC] + [c["text"] for c in waiting.get("candidates") or [] if c.get("text")]
+    r = (waiting or {}).get("result")
+    if r not in ("needs-title", "needs-films"): return [NO_DISC]
+    texts = [c["text"] for c in waiting.get("candidates") or [] if c.get("text")]
+    if r == "needs-films":       # pick which film Disc name names, or leave one out
+        texts += [SKIP_FILM.format(c["id"]) for c in waiting.get("candidates") or [] if "id" in c]
+    return [NO_DISC] + texts
 
 def discovery(t, options=None):
     """{config topic: payload} for every entity."""
@@ -336,7 +341,10 @@ def waiting_text(S, w):
 
 def waiting_attrs(S, w):
     if not w: return {"id": "", "in_drive": False, "candidates": [], "matches": [], "how": ""}
-    if w["result"] == "needs-title":
+    if w["result"] == "needs-films":
+        how = ("Each film is ripped and filed on its own. Pick a film in Movie title, then type its name (and year) in "
+               "Disc name; with none picked, the name is for the first film listed. Or pick Don't rip title N.")
+    elif w["result"] == "needs-title":
         how = ("Pick the movie's title in Movie title (the one that plays in order is usually right), or on the "
                "settings screen.")
     elif w["result"] == "ambiguous":
@@ -364,6 +372,7 @@ class Bridge:
         self.dirty = True
         self.options = [NO_DISC]
         self.url = None
+        self.film_pick = {}                           # disc -> the film Movie title picked for Disc name
         self.clearing, self.cleared = None, None      # Clear staged copies: worker thread, (rc, output) when done
 
     def start(self):
@@ -436,6 +445,19 @@ class Bridge:
         elif what == "title":
             if text == NO_DISC: return
             w = S.waiting_disc(self.drive)
+            if w and w["result"] == "needs-films":
+                skip = [c for c in w.get("candidates", []) if SKIP_FILM.format(c.get("id")) == text]
+                if skip:
+                    ok, msg = S.answer_disc(w["fp"], title_number=skip[0]["id"], skip=True)
+                    config.log(f"Home Assistant: leave out title {skip[0]['id']} of {w['label']}: {msg}")
+                    if not ok: raise ValueError(msg)
+                    return
+                pick = [c for c in w.get("candidates", []) if c["text"] == text]
+                if not pick: raise ValueError("that title isn't on the waiting disc")
+                self.film_pick[w["fp"]] = pick[0]["id"]          # the film Disc name names next
+                self.notification_event("Name this film", f"Now type the name of title {pick[0]['id']} "
+                                        f"({pick[0].get('length') or ''}) in Disc name.", [], w["fp"], True, "info")
+                return
             pick = [c for c in (w or {}).get("candidates", []) if c["text"] == text]
             if not w or w["result"] != "needs-title" or not pick: raise ValueError("that title isn't on the waiting disc")
             ok, msg = S.answer_disc(w["fp"], title_number=pick[0]["id"])
@@ -448,6 +470,14 @@ class Bridge:
                 msg = "That's a TV disc: name the show, season and first episode on the settings screen."
                 self.notification_event("Disc not named", msg, [], w["fp"], False, "info"); raise ValueError(msg)
             if not text or text == (w.get("guess") or w.get("name") or w.get("label")): return   # unchanged
+            if w["result"] == "needs-films":
+                ids = [c.get("id") for c in w.get("candidates", [])]
+                tn = self.film_pick.get(w["fp"])
+                ok, msg = S.answer_disc(w["fp"], title_number=tn if tn in ids else (ids[0] if ids else None), name=text)
+                config.log(f"Home Assistant: film name for {w['label']}: {msg}")
+                if not ok: raise ValueError(msg)
+                self.film_pick.pop(w["fp"], None)
+                return
             ok, msg = S.answer_disc(w["fp"], name=text)
             config.log(f"Home Assistant: name for {w['label']}: {msg}")
             if not ok:

@@ -11,7 +11,7 @@ Disc Autorip can show up in Home Assistant as a device, through MQTT. Once it's 
 | **Upgrade question** | The open "upgrade this film?" question, or `none`; attributes list every open question |
 | **Needs recovery**, **Needs attention** | How many discs are waiting; attributes list them, with the reason |
 | **Waiting for you** | The disc that waits for a title or a name, like `Which title is the movie? Cars (6 titles look like the movie)`, or `none`. Attributes: each look-alike title (playlist, length, audio languages, chapters, size, and whether it plays in order), the library entries a near match was found for, whether it is in the drive, and what to do |
-| **Movie title** | Pick which title of the waiting disc is the movie. It is saved for that disc and the disc is read again and ripped |
+| **Movie title** | Pick which title of the waiting disc is the movie. It is saved for that disc and the disc is read again and ripped. For a disc with different films (**Which films are on this disc?**), pick a film here, then type its name in **Disc name**; with no film picked, the name goes to the first film still to name. **Don't rip title N** leaves that film out |
 | **Disc name** | Type the waiting disc's name, like `Cars (2006)`: saved for that disc (keeping a title you picked), and the disc is read again and ripped |
 | **Rip discs automatically**, **Practice mode** | Switches |
 | **Recovery mode** | `quick` or `full` |

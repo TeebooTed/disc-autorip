@@ -2,6 +2,14 @@
 
 ## 1.1.0
 
+- A disc with two or more different films (a double feature or collection) no longer has all but the longest
+  silently dropped: it asks **Which films are on this disc?** with each film's length, chapters and size. Each film
+  you name is ripped and filed on its own; **Don't rip title N** leaves one out. The titles ripped and left are kept
+  with the disc, so putting it back in offers what's left.
+- A disc of three or more episode-length titles of different lengths (45-60 minutes) is ripped as TV, not taken for a
+  film of a similar name in the library.
+- English is made the default audio track when the title has it (Default audio, under Audio and subtitles), even
+  when the disc flags a dubbed track as its default.
 - A disc whose main program is shorter than 45 minutes (a 22-minute special) is ripped when that title clearly stands
   out, and asks which title it is when it doesn't, instead of being skipped. A disc skipped this way before is looked
   at again when it's put back in.

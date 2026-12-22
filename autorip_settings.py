@@ -118,7 +118,9 @@ SCHEMA = [
     F("tracks", "subtitle_mode", "select", "all", options=["all", "none", "languages"]),
     F("tracks", "subtitle_languages", "text", "", pattern=r"^([a-z]{3}(\s*,\s*[a-z]{3})*)?$"),
     F("tracks", "default_subtitles", "select", "keep", options=["keep", "forced", "first", "none"]),
+    F("tracks", "default_audio", "text", "eng", pattern=r"^([a-z]{3})?$"),
     F("movies", "editions", "select", "longest", options=["longest", "both"]),
+    F("movies", "multiple_films", "select", "ask", options=["ask", "longest"]),
     F("movies", "edition_naming", "select", "plex", options=["plex", "jellyfin"]),
     F("movies", "ask_to_upgrade", "bool", "true"),
     F("plex", "enabled", "bool", "false"),
@@ -374,8 +376,9 @@ def needs_recovery_discs():
     return out
 
 # A disc in one of these waits for you: a title to pick or a name to give. It stays in the drive and isn't read again.
-WAITING = ("needs-title", "needs-name", "no-name", "ambiguous", "unknown")
-REASONS = {"needs-title": "Which title is the movie?", "needs-name": "Which film is it?", "no-name": "Needs a name",
+WAITING = ("needs-title", "needs-films", "needs-name", "no-name", "ambiguous", "unknown")
+REASONS = {"needs-title": "Which title is the movie?", "needs-films": "Which films are on this disc?",
+           "needs-name": "Which film is it?", "no-name": "Needs a name",
            "ambiguous": "Already in the library?", "unknown": "Couldn't check the library"}
 
 def name_from_fp(fp):
@@ -442,7 +445,45 @@ def waiting_disc(drive=None):
     if (drive or drive_status()) == "disc": return None
     return ds[0] if ds else None
 
-def answer_disc(fp, title_number=None, name=None):
+def films_value(films):
+    """The saved name of a disc with several films: 'FILMS: 0=Name (Year) | 1=Name (Year)'."""
+    return "FILMS: " + " | ".join(f"{k}={v}" for k, v in sorted(films.items()))
+
+def answer_films(fp, e, title_number, name, skip):
+    """A disc with several films: name one of them (saved with the others' names for this exact disc) or say not
+    to rip it; the disc is then read again and that film ripped (or the next one asked about)."""
+    ids = [c.get("id") for c in e.get("candidates") or [] if isinstance(c, dict)]
+    if title_number is None:
+        if len(ids) != 1: return False, "Say which title (" + ", ".join(map(str, ids)) + ") the name is for."
+        title_number = ids[0]
+    tn = int(title_number)
+    if tn not in ids: return False, f"Title {tn} isn't one of the films still to name ({', '.join(map(str, ids))})."
+    if not skip:
+        cur = re.sub(r"\s+", " ", str(name or "")).strip()
+        m = re.match(r"^(.*?)\s*\((\d{4})\)$", cur)
+        title, year = (m.group(1), m.group(2)) if m else (cur, "")
+        if not title: return False, "Give the film's name (and its year if you know it)."
+        try: one = override_value({"kind": "movie", "title": title, "year": year})
+        except ValueError as err: return False, str(err)
+        old = next((o for o in read_overrides() if o["exact"] and o["fp"].lower() == fp.lower()), None)
+        p = (old or {}).get("parsed") or {}
+        films = dict(p.get("films") or {}) if p.get("kind") == "films" else {}
+        if p.get("kind") == "movie" and p.get("title") is not None and p.get("name"): films[p["title"]] = p["name"]
+        films[tn] = one
+        save_override("fp:" + fp, films_value(films))
+    sp = state_file()
+    with A.state_lock(sp):
+        try: st = A.read_state_file(sp)
+        except A.StateCorrupt: return False, "The disc history can't be read."
+        cur_e = st.get(fp)
+        if cur_e is None: return False, "That disc isn't in the history."
+        cur_e["result"] = "films-next"
+        if skip: cur_e["titles_skipped"] = sorted(set(cur_e.get("titles_skipped") or []) | {tn})
+        A.save_json_atomic(sp, st)
+    kick_job()
+    return True, (f"Title {tn} won't be ripped." if skip else f"Saved “{one}” for title {tn}; it's ripped now.")
+
+def answer_disc(fp, title_number=None, name=None, skip=False):
     """Pick the movie's title and/or name a waiting disc, from Home Assistant or a phone: saved for this exact disc
     (like "Only this disc" in the settings screen), keeping what was saved before, then queued to be read again.
     Returns (ok, message)."""
@@ -450,6 +491,8 @@ def answer_disc(fp, title_number=None, name=None):
     except A.StateCorrupt: return False, "The disc history can't be read."
     e = st.get(fp)
     if e is None: return False, "That disc isn't in the history."
+    if e.get("result") in ("needs-films", "films-next"): return answer_films(fp, e, title_number, name, skip)
+    if skip: return False, "Only a film of a disc with several films can be left out."
     if disc_kind(e) == "tv":
         return False, "That's a TV disc: name the show, season and first episode on the settings screen."
     old = next((o for o in read_overrides() if o["exact"] and o["fp"].lower() == fp.lower()), None)
@@ -1132,7 +1175,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if tn is not None and not str(tn).isdigit(): return self._send(422, {"error": "The title number is a number."})
             nm = body.get("name")
             ok, msg = answer_disc(str(body.get("fp") or ""), title_number=int(tn) if tn is not None else None,
-                                  name=str(nm) if nm is not None else None)
+                                  name=str(nm) if nm is not None else None, skip=bool(body.get("skip")))
             return self._send(200 if ok else 422, {"ok": ok, "message": msg, "error": "" if ok else msg,
                                                    "discs": recent_discs(), "overrides": read_overrides()})
         if path == "/api/requeue":

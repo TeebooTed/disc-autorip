@@ -64,8 +64,13 @@ def label_is_tv(text):
     return bool(label_tv(text))
 
 def is_playall(t, group):
-    """Duration heuristic: a 'play all' title is about as long as the sum of the episodes in group."""
+    """Duration heuristic: a 'play all' title is about as long as the sum of the episodes in group. When every title
+    has a segment map, a title that doesn't hold the episodes' segments isn't one, whatever its length (a 70-minute
+    film beside three featurettes that happen to add up to it)."""
     if len(group) < 2: return False
+    if t.get("segments") and all(x.get("segments") for x in group) and \
+            not all(x["segments"] <= t["segments"] for x in group):
+        return False
     total = sum(x["secs"] for x in group)
     return total > 0 and abs(t["secs"] - total) / total <= 0.08
 
@@ -162,6 +167,51 @@ def episode_cluster(tlist):
     best = max(groups, key=lambda g: (len(g), sum(x["bytes"] for x in g)))
     return sorted(best, key=lambda x: x["id"])
 
+def disjoint(a, b):
+    """True when titles a and b are different content, by their segment maps: no segment in common, or only a
+    small shared piece (a studio logo or warning clip, at most a fifth of the shorter list). False when either
+    has no segment map, since then it can't be told."""
+    sa, sb = a.get("segments") or frozenset(), b.get("segments") or frozenset()
+    if not sa or not sb: return False
+    shared = len(sa & sb)
+    return shared == 0 or shared / min(len(sa), len(sb)) <= 0.2 or (shared == 1 and min(len(sa), len(sb)) >= 2)
+
+def made_of_others(t, pool):
+    """True when title t is two or more titles of pool played back to back (a "play both films" or play-all
+    title): their segments are all in t's, and together they're most of its length."""
+    parts = [u for u in pool if u is not t and u.get("segments") and u["segments"] < (t.get("segments") or frozenset())]
+    return len(parts) >= 2 and sum(u["secs"] for u in parts) >= 0.8 * t["secs"]
+
+def distinct_features(tlist):
+    """Two or more different films on one disc (a double feature, a 2-movie collection): feature-length titles
+    whose segments don't overlap, each at least 60% as long as the longest of them. Versions of one film
+    (language title cards, editions, decoy playlists) share their segments, so they never count twice; a title
+    that plays the films back to back doesn't count. Returns the films in title order, or [] for a one-film disc
+    (or one without segment maps)."""
+    minlen = int(config.c("general", "min_length_sec", "2700"))
+    feats = [t for t in tlist if t["secs"] >= minlen and t.get("segments")]
+    feats = [t for t in feats if not made_of_others(t, feats)]
+    out = []
+    for t in sorted(feats, key=lambda x: (x["secs"], x["bytes"]), reverse=True):
+        if out and t["secs"] < 0.6 * out[0]["secs"]: break
+        if all(disjoint(t, u) for u in out): out.append(t)
+    return sorted(out, key=lambda x: x["id"]) if len(out) >= 2 else []
+
+def distinct_episodes(tlist):
+    """Episodes told apart by their segment maps when their lengths vary too much for episode_cluster (45 to 60
+    minutes on one disc): at least tv_episode_min_count episode-length titles, none sharing segments with another,
+    the shortest at least half the longest, and no longer title besides ones that play them back to back.
+    Returns them in title order, or []."""
+    lo = int(config.c("general", "tv_episode_min_sec", "900"))
+    hi = int(config.c("general", "tv_episode_max_sec", "4500"))
+    need = int(config.c("general", "tv_episode_min_count", "3"))
+    eps = [t for t in tlist if lo <= t["secs"] <= hi]
+    if len(eps) < need or not all(t.get("segments") for t in eps): return []
+    if any(not disjoint(a, b) for i, a in enumerate(eps) for b in eps[i + 1:]): return []
+    if min(t["secs"] for t in eps) < 0.5 * max(t["secs"] for t in eps): return []
+    if any(t["secs"] > hi and not made_of_others(t, eps) for t in tlist): return []
+    return sorted(eps, key=lambda x: x["id"])
+
 def classify(tlist, label_says_tv=False, force_movie=False):
     """Return ('movie', main_title) or ('tv', [episode titles]) or ('none', None).
     Movies: main movie only = the longest title (extras are not ripped), or the plain version of it when the
@@ -181,6 +231,8 @@ def classify(tlist, label_says_tv=False, force_movie=False):
         if branches:                        # one film in several language versions, not play-alls
             pa = {k: v for k, v in pa.items() if k not in branches}
     eps = episode_cluster(tlist)
+    de = distinct_episodes(tlist)
+    if len(de) > len(eps): eps = de          # every episode, also when their lengths vary more than the cluster allows
     def episodes_besides(pa):
         return [t for t in tlist if t["id"] not in pa and t["secs"] >= lo]
     if label_says_tv == "weak":
@@ -353,6 +405,8 @@ def candidate_names(disc, volume_label):
 
 TV_OVR = re.compile(r"^tv\s*:\s*(?P<rest>.+)$", re.I)
 
+FILMS_OVR = re.compile(r"^FILMS\s*:\s*(?P<rest>.*)$", re.I)
+
 def parse_override(v):
     """'Title (Year)' -> movie; 'SKIP' -> skip;
     'TV: Show | S01 | E05 | folder: Show Folder | episodes: 7 | tmdb=1234' -> tv. After the show name every part
@@ -365,6 +419,15 @@ def parse_override(v):
       tmdb=1234     the show's TMDB id, when the name alone finds the wrong show"""
     v = v.strip()
     if v.upper() == "SKIP": return {"kind": "skip"}
+    m = FILMS_OVR.match(v)
+    if m:
+        # 'FILMS: 0=The Emperor's New Groove (2000) | 1=Kronk's New Groove (2005)': a disc with several films,
+        # each title filed as its own movie. A title not listed isn't ripped until it's named.
+        films = {}
+        for part in m.group("rest").split("|"):
+            k, _, val = part.partition("=")
+            if k.strip().isdigit() and val.strip(): films[int(k.strip())] = val.strip()
+        return {"kind": "films", "films": films, "name": "", "title": None, "editions": None}
     m = TV_OVR.match(v)
     if m:
         parts = [p.strip() for p in m.group("rest").split("|")]

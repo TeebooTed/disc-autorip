@@ -322,6 +322,43 @@ class Waiting(Base):
         b.on_message("disc_autorip/test_node/set/name", b"bad | name")   # refused, nothing saved
         self.assertEqual(self.overrides(), {"fp:DVD_VIDEO|": "The Iron Giant (1999)"})
 
+    GROOVE = "EMPERORS AND KRONKS NEW GROOVE|The Emperor's New Groove / Kronk's New Groove|4|4703|44"
+    FILM_CANDS = [{"id": 0, "minutes": 78.4, "length": "1h 18m", "playlist": "00800.mpls", "chapters": 28, "gb": 22.9,
+                   "segments": 1, "order_score": 0, "audio": ["English", "French"]},
+                  {"id": 1, "minutes": 74.9, "length": "1h 15m", "playlist": "00801.mpls", "chapters": 20, "gb": 22.0,
+                   "segments": 1, "order_score": 0, "audio": ["English", "French"]}]
+
+    def needs_films(self, cands=None):
+        self.state({self.GROOVE: {"result": "needs-films", "when": "2026-12-21T20:00:00", "candidates": cands or self.FILM_CANDS,
+                                  "name": "The Emperor's New Groove / Kronk's New Groove",
+                                  "reason": "2 different films on this disc", "titles_left": [0, 1], "titles_ripped": []}})
+
+    def test_a_double_feature_is_named_film_by_film(self):
+        """Pick a film in Movie title, type its name in Disc name: saved for that title, and the disc goes on."""
+        self.needs_films(); b, c = self.bridge(); b.publish_state(force=True)
+        s = c.last("disc_autorip/test_node/state")
+        self.assertEqual(s["waiting"], "Which films are on this disc? The Emperor's New Groove / Kronk's New Groove "
+                                       "(2 different films on this disc)")
+        opts = c.last("homeassistant/select/test_node/movie_title/config")["options"]
+        self.assertEqual(opts[3:], ["Don't rip title 0", "Don't rip title 1"])
+        self.assertIn("Pick a film in Movie title", c.last("disc_autorip/test_node/attributes/waiting")["how"])
+        b.on_message("disc_autorip/test_node/set/title", opts[2].encode())          # title 1
+        self.assertEqual(c.last("disc_autorip/test_node/event/notification")["title"], "Name this film")
+        b.on_message("disc_autorip/test_node/set/name", b"Kronk's New Groove (2005)")
+        self.assertEqual(self.overrides(), {"fp:" + self.GROOVE: "FILMS: 1=Kronk's New Groove (2005)"})
+        self.assertEqual(read_json(self.i.state)[self.GROOVE]["result"], "films-next")
+        self.needs_films(self.FILM_CANDS[:1])                                   # asked again for the other one
+        b.on_message("disc_autorip/test_node/set/name", b"The Emperor's New Groove (2000)")   # nothing picked: the first
+        self.assertEqual(self.overrides(), {"fp:" + self.GROOVE: "FILMS: 0=The Emperor's New Groove (2000) | "
+                                                                 "1=Kronk's New Groove (2005)"})
+
+    def test_a_film_can_be_left_out(self):
+        self.needs_films(); b, _ = self.bridge()
+        b.on_message("disc_autorip/test_node/set/title", b"Don't rip title 1")
+        e = read_json(self.i.state)[self.GROOVE]
+        self.assertEqual((e["result"], e["titles_skipped"]), ("films-next", [1]))
+        self.assertEqual(self.overrides(), {})
+
     def test_an_rc2_record_without_a_name_uses_the_discs_own(self):
         # Dale, 0007 review: rc2 kept no "name" in a needs-title record, so every Rip title answer said "Give the
         # disc a name first".
