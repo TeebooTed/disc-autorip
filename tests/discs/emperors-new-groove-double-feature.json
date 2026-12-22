@@ -1,0 +1,74 @@
+{
+ "format": 1,
+ "version": "1.1.0",
+ "when": "2026-12-21T00:00:00",
+ "source": "Rebuilt from the 2026-12-21 double-feature report (the two films only: lengths, chapters, sizes and segment orders as reported; the extras weren't listed, and the disc name and audio are placeholders). Replace with the saved report when there is one.",
+ "fingerprint": "EMPERORS AND KRONKS NEW GROOVE|The Emperor's New Groove / Kronk's New Groove|2|4703|44033703936",
+ "label": "EMPERORS AND KRONKS NEW GROOVE",
+ "disc_name": "The Emperor's New Groove / Kronk's New Groove",
+ "disc_type": "Blu-ray disc",
+ "label_says_tv": "",
+ "force_movie": false,
+ "settings": {
+  "general.min_length_sec": "2700",
+  "general.tv_episode_min_sec": "900",
+  "general.tv_episode_min_count": "3"
+ },
+ "picked": {
+  "kind": "movie",
+  "titles": [
+   0
+  ]
+ },
+ "result": "ripped",
+ "titles": [
+  {
+   "id": 0,
+   "secs": 4703,
+   "bytes": 22870700851,
+   "chapters": 28,
+   "file": "00800.mpls",
+   "name": "The Emperor's New Groove / Kronk's New Groove",
+   "seg_order": [
+    3
+   ],
+   "audio_langs": [
+    "eng",
+    "fra"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4 AVC High@L4.1"
+   }
+  },
+  {
+   "id": 1,
+   "secs": 4494,
+   "bytes": 22011707392,
+   "chapters": 20,
+   "file": "00801.mpls",
+   "name": "The Emperor's New Groove / Kronk's New Groove",
+   "seg_order": [
+    43
+   ],
+   "audio_langs": [
+    "eng",
+    "fra"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4 AVC High@L4.1"
+   }
+  }
+ ],
+ "expected": {
+  "kind": "films",
+  "titles": [
+   0,
+   1
+  ],
+  "notes": "Two different films (disjoint segments). 1.1.0 ripped title 0 only and marked the disc ripped."
+ }
+}

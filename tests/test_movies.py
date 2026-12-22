@@ -147,6 +147,28 @@ class Movies(unittest.TestCase):
                                 "--edit", "track:@5", "--set", "flag-default=1", "--set", "flag-forced=1"])
         self.assertEqual(A.tracks.default_track_edits(info, [], "keep"), [])
 
+    def test_english_main_track_becomes_the_default(self):
+        """The Emperor's New Groove / Kronk's New Groove: French AC-3 flagged as the default, ahead of English DTS-HD MA
+        and an English commentary. With no audio languages set, English (default_audio) plays first."""
+        A = self.A
+        info = {"tracks": [{"type": "video", "properties": {"number": 1}},
+                           {"type": "audio", "properties": {"number": 2, "language": "fre", "audio_channels": 6, "default_track": True}},
+                           {"type": "audio", "properties": {"number": 3, "language": "eng", "audio_channels": 2,
+                                                            "track_name": "Commentary"}},
+                           {"type": "audio", "properties": {"number": 4, "language": "eng", "audio_channels": 8}},
+                           {"type": "audio", "properties": {"number": 5, "language": "eng", "audio_channels": 6}}]}
+        self.assertEqual(A.tracks.default_audio_langs(), ["eng"])
+        args = A.tracks.default_track_edits(info, A.tracks.default_audio_langs(), "keep")
+        self.assertEqual(args, ["--edit", "track:@2", "--set", "flag-default=0", "--edit", "track:@3", "--set", "flag-default=0",
+                                "--edit", "track:@4", "--set", "flag-default=1", "--edit", "track:@5", "--set", "flag-default=0"])
+        A.config.CFG.add_section("tracks")
+        A.config.CFG.set("tracks", "audio_languages", "jpn, eng")          # the kept languages come first
+        self.assertEqual(A.tracks.default_audio_langs(), ["jpn", "eng"])
+        A.config.CFG.set("tracks", "audio_languages", ""); A.config.CFG.set("tracks", "default_audio", "")
+        self.assertEqual(A.tracks.default_audio_langs(), [])                 # off: the disc's own default stays
+        with mock.patch.object(A.tracks.subprocess, "run") as run:
+            self.assertFalse(A.tracks.set_default_tracks("/tmp/x.mkv")); run.assert_not_called()
+
     def test_plex_and_emby_refresh(self):
         A = self.A; seen = []
         class R(io.BytesIO):

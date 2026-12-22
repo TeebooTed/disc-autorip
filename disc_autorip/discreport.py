@@ -98,7 +98,10 @@ def replay(r):
             if not config.CFG.has_section(s): config.CFG.add_section(s)
             saved[(s, k)] = config.CFG.get(s, k, fallback=None)
             config.CFG.set(s, k, str(val))
-        kind, main = detect.classify(tlist_of(r), r.get("label_says_tv") or False, force_movie=r.get("force_movie", False))
+        tlist = tlist_of(r)
+        kind, main = detect.classify(tlist, r.get("label_says_tv") or False, force_movie=r.get("force_movie", False))
+        films = detect.distinct_features(tlist) if kind == "movie" else []
+        if len(films) >= 2: return "films", [t["id"] for t in films]      # a double feature: each film on its own
     finally:
         for (s, k), v in saved.items():
             if v is None: config.CFG.remove_option(s, k)

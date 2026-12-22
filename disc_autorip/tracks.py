@@ -42,8 +42,19 @@ def has_video_and_audio(f):
 def _mkvpropedit():
     return config.find_tool("mkvpropedit")
 
+EXTRA_AUDIO = re.compile(r"comment|descri|narrat|\bAD\b", re.I)
+
+def default_audio_langs():
+    """The languages to look for, in order, for the default audio: the audio languages kept, else default_audio
+    (English unless changed; empty leaves the disc's own default)."""
+    keep = _langs("audio_languages")
+    if keep: return keep
+    v = (config.c("tracks", "default_audio", "eng") or "").strip().lower()     # not in an older config.ini: English
+    return [v] if LANG_LIST.match(v) else []
+
 def default_track_edits(info, audio_langs, sub_mode):
-    """mkvpropedit arguments that make the first audio track in the preferred language the default, and set up
+    """mkvpropedit arguments that make the main audio track in the first preferred language the disc has the
+    default (a disc can flag a dubbed track as its default, as Disney double features do with French), and set up
     subtitles: 'forced' -> the forced subtitle (preferring the audio language) shows by default, 'none' -> no
     subtitle shows by default, 'first' -> the first wanted-language subtitle shows. [] = nothing to change."""
     tracks = info.get("tracks", [])
@@ -51,7 +62,14 @@ def default_track_edits(info, audio_langs, sub_mode):
     def num(t): return t.get("properties", {}).get("number")
     args = []
     audio = [t for t in tracks if t.get("type") == "audio"]
-    pick = next((t for want in audio_langs for t in audio if lang(t) == want), None)
+    pick = None
+    for want in audio_langs:
+        same = [t for t in audio if lang(t) == want]
+        # the main track in that language: not a commentary or audio description; then the most channels (a
+        # 5.1 DTS-HD track over a 2.0 one), the first of those
+        main = [t for t in same if not EXTRA_AUDIO.search(t.get("properties", {}).get("track_name") or "")] or same
+        if main:
+            pick = max(main, key=lambda t: t.get("properties", {}).get("audio_channels") or 0); break
     if pick:
         for t in audio:
             args += ["--edit", f"track:@{num(t)}", "--set", f"flag-default={1 if t is pick else 0}"]
@@ -73,7 +91,7 @@ def default_track_edits(info, audio_langs, sub_mode):
 
 def set_default_tracks(path):
     """Apply the default-track settings to a ripped file before it is copied. Never fails the rip."""
-    audio, sub_mode = _langs("audio_languages"), (config.c("tracks", "default_subtitles") or "keep").lower()
+    audio, sub_mode = default_audio_langs(), (config.c("tracks", "default_subtitles") or "keep").lower()
     if not config.cb("tracks", "set_defaults", True) or (not audio and sub_mode == "keep"): return False
     if not os.path.exists(_mkvpropedit()) or not os.path.exists(tv.MKVMERGE): return False
     try:

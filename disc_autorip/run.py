@@ -64,9 +64,9 @@ def _run_locked():
     po = detect.parse_override(o) if o else None
     if po and po["kind"] == "tv": label_tv = True
     # a film's name saved for the disc makes it a movie, however its titles look (the escape hatch for odd discs)
-    kind, main = detect.classify(tlist, label_tv, force_movie=bool(po and po["kind"] == "movie"))
-    discreport.save(fp, d["disc"], disc.get(2, ""), disc.get(1, ""), tlist, label_tv,
-                    bool(po and po["kind"] == "movie"), kind, main)
+    named_film = bool(po and po["kind"] in ("movie", "films"))
+    kind, main = detect.classify(tlist, label_tv, force_movie=named_film)
+    discreport.save(fp, d["disc"], disc.get(2, ""), disc.get(1, ""), tlist, label_tv, named_film, kind, main)
     try:
         prev = config.load_state().get(fp)
     except config.StateCorrupt as e:
@@ -109,6 +109,11 @@ def _run_locked():
         # Taken out and put back: read it again, in case this version finds its main program (short features were
         # skipped before 1.1.0) or a name was saved for it since.
         config.log(f"disc {d['disc']!r} had nothing to rip last time; looking at its titles again")
+    elif prev_result == "films-next":
+        config.log(f"disc {d['disc']!r}: on to its next film")
+    elif (prev or {}).get("titles_left") and prev_result not in WAITING_RESULTS and not drive.still_in_tray(fp):
+        # A disc with more than one film, put back in: the films not ripped last time are offered again.
+        config.log(f"disc {d['disc']!r} is back; title(s) {prev['titles_left']} weren't ripped last time")
     elif prev is not None:
         maintenance.maybe_start()
         return 0  # already handled this disc while it sits in the tray
@@ -119,8 +124,10 @@ def _run_locked():
     progress.progress(disc=d["disc"], disc_name=disc.get(2, ""), kind=kind, stage="Reading the disc", force=True)
     history.start()
     def done(result, eject_it=False, extra=None):
+        extra = dict(extra or {})
+        state_result = extra.pop("_state_result", None)    # a film of several: history says "ripped", the disc goes on
         history.write(fp, d["disc"], disc.get(2, ""), kind, result)
-        entry = {"when": datetime.datetime.now().isoformat(timespec="seconds"), "result": result, **(extra or {})}
+        entry = {"when": datetime.datetime.now().isoformat(timespec="seconds"), "result": state_result or result, **extra}
         if library.REVIEW_WRITTEN: entry["review_files"] = list(library.REVIEW_WRITTEN)
         if result == "needs-recovery": entry["mode"] = "quick"
         elif result == "needs-retry": pass
@@ -142,7 +149,7 @@ def _run_locked():
             config.record_result(fp, entry)
         except config.StateCorrupt as e:
             state_corrupt_alert(e)
-        if result in ("ripped", "tv-ripped", "tv-review") and not config.DRY and archive.enabled(kind):
+        if result in ("ripped", "tv-ripped", "tv-review") and not state_result and not config.DRY and archive.enabled(kind):
             ok_, msg = archive.backup_disc(d, d["disc"], kind)
             config.log(f"archive: {msg}")
             if not ok_: notify.notify("Disc backup not saved", f"{d['disc']}: {msg}. The rips themselves are fine.", chime=False)
@@ -182,6 +189,11 @@ def _run_locked():
     if o and detect.parse_override(o)["kind"] == "skip":
         config.log("override SKIP"); return done("skip-override", eject_it=True)
     po = detect.parse_override(o) if o else None
+    films = detect.distinct_features(tlist) if kind == "movie" else []
+    if len(films) >= 2:
+        r = films_step(d, disc, fp, films, po, prev, done)
+        if r[0] == "return": return r[1]
+        _, main, po, done = r
     names = [po["name"]] if po else detect.candidate_names(disc, d["disc"])
     if not names:
         notify.notify("Disc needs a name", f"Couldn't read a title from '{d['disc']}'. Name it on {where_to_answer()}. "
@@ -249,7 +261,8 @@ def _run_locked():
             return done("needs-name", extra={"kind": "movie", "series": series, "name": name,
                                              "reason": "doesn't say which film of the series it is"})
     if status == "present" and not resume:   # a resumed disc may already have its other edition filed
-        notify.notify("Already in library", f"{name} is already in the Movies library ({info_}). Ejected.")
+        notify.notify("Already in library", f"{name} is already in the Movies library ({info_})." +
+                      ("" if (po or {}).get("film_of") else " Ejected."))
         return done("present", eject_it=True)
     if status in ("ambiguous", "unknown"):
         hint = ""
@@ -413,6 +426,73 @@ def upgrade_done(done, up, replaced, saved, mins):
                   f"({saved[0] if saved else ''}) and the {old_fmt} copy in the library was left as it is. Disc ejected.")
     return done("upgrade-review", eject_it=True, extra=info)
 
+# Results that wait for an answer (the disc stays in the drive and isn't read again until then).
+WAITING_RESULTS = {"needs-title", "needs-name", "needs-films", "no-name", "ambiguous", "unknown", upgrade.QUESTION}
+# A film of a disc with several counts as done with these; the disc then goes on to its next film.
+FILM_DONE = {"ripped", "present", "copy-exists", "upgraded", "upgrade-review", "kept-library-copy", "dry-run"}
+
+def films_step(d, disc, fp, films, po, prev, done):
+    """A disc with two or more different films (a double feature). Each film is ripped and filed on its own, under
+    the name saved for it (FILMS: 0=Name (Year) | 1=Name (Year)), one per pass: the disc's entry keeps which titles
+    are ripped, which are left and which you said not to rip, so the next pass (or the disc put back in later) goes
+    on where it stopped. A film with no name yet is asked about; nothing is dropped without a word.
+    Returns ("return", exit code) or ("film", main title, movie name for it, done) to rip one film now."""
+    ids = [t["id"] for t in films]
+    p = prev or {}
+    infos = {t["id"]: detect.candidate_info(t) for t in films}
+    config.log(f"{len(films)} different films on this disc: " + "; ".join(
+        f"title {t['id']} ({detect.length_text(t['secs'])}, {t.get('chapters') or 0} chapters)" for t in films))
+    chosen = dict(po["films"]) if po and po["kind"] == "films" else {}
+    if po and po["kind"] == "movie" and po.get("title") is not None and po["name"]:
+        chosen.setdefault(po["title"], po["name"])        # one film picked and named for this disc
+    ripped = {i for i in p.get("titles_ripped") or () if i in ids}
+    waiting = p.get("result") in ("needs-films", "films-next")
+    skipped = {i for i in p.get("titles_skipped") or () if i in ids} if waiting else set()   # until it's taken out
+    mode = (config.c("movies", "multiple_films") or "ask").lower()
+    if mode == "longest" and not chosen and not ripped:
+        main = max(films, key=lambda t: (t["secs"], t["bytes"]))
+        config.log(f"multiple_films = longest: ripping title {main['id']} only")
+        record = done
+        def done_longest(result, eject_it=False, extra=None):
+            got = {main["id"]} if result in FILM_DONE else set()
+            return record(result, eject_it, dict(extra or {}, titles_ripped=sorted(got),
+                                                 titles_left=[i for i in ids if i not in got]))
+        return ("film", main, po, done_longest)
+    def state(r):
+        return {"titles_ripped": sorted(r), "titles_left": [i for i in ids if i not in r],
+                "titles_skipped": sorted(skipped & set(ids))}
+    todo = [t for t in films if t["id"] not in ripped | skipped]
+    nxt = next((t for t in todo if chosen.get(t["id"])), None)
+    disc_name = (detect.candidate_names(disc, d["disc"]) or [d["disc"]])[0]
+    if nxt is None:
+        if not todo:      # every film ripped or passed over
+            return ("return", done("ripped" if ripped else "skip-override", eject_it=True,
+                                   extra=dict(state(ripped), name=disc_name)))
+        cands = [infos[t["id"]] for t in todo]
+        lines = "; ".join(f"title {c['id']}: {c['length']}, {c['chapters']} chapters, {c['gb']} GB" for c in cands)
+        if ripped:
+            text = (f"{disc_name}: title(s) {', '.join(map(str, sorted(ripped)))} ripped. Still to name: {lines}. Name "
+                    f"each film on {where_to_answer()}, or choose not to rip it. The disc stays in the drive.")
+        else:
+            text = (f"{disc_name}: {len(films)} different films on this disc ({lines}), so autorip didn't pick one. "
+                    f"Name each film on {where_to_answer()}, or choose not to rip it. The disc stays in the drive.")
+        notify.notify("Which films are on this disc?", text, actions=["name"])
+        return ("return", done("needs-films", extra=dict(state(ripped), candidates=cands, name=disc_name,
+                                                         reason=f"{len(films)} different films on this disc")))
+    tid = nxt["id"]
+    config.log(f"film {ids.index(tid) + 1} of {len(films)}: title {tid} as {chosen[tid]!r}")
+    record = done
+    def done_film(result, eject_it=False, extra=None):
+        r = ripped | ({tid} if result in FILM_DONE else set())
+        more = [t for t in films if t["id"] not in r | skipped]
+        ex = dict(extra or {}, **state(r))
+        if result in FILM_DONE and more:
+            # This film is filed: the disc stays in, and the next pass rips the next named film or asks.
+            return record(result, False, dict(ex, _state_result="films-next", name=disc_name, film_result=result))
+        return record(result, eject_it, ex)
+    return ("film", nxt, {"kind": "movie", "name": chosen[tid], "title": tid, "editions": None, "film_of": ids},
+            done_film)
+
 # Outcomes that settle an answered upgrade. Any other result keeps the answer in the disc's entry.
 UPGRADE_SETTLED = {"upgraded", "upgrade-review"}
 
@@ -454,6 +534,7 @@ def waiting_on_user(prev):
     if r == "needs-recovery": return False
     if r == "deferred-recovery": return not config.overnight_now()
     if r == upgrade.QUESTION: return not prev.get("decision")
+    if r == "films-next": return False        # a disc with several films: the next one is named and ready
     return True
 
 def needs_recovery_reminder(fp, name):

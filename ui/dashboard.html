@@ -33,7 +33,7 @@
 </header>
 
 <main class="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-3">
-  <div class="grid min-w-0 content-start gap-6 lg:col-span-2">
+  <div class="grid min-w-0 grid-cols-1 content-start gap-6 lg:col-span-2">
 
     <!-- what's happening now -->
     <section aria-labelledby="now-h" class="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800">
@@ -195,7 +195,7 @@ const TONE = {
 const RESULT = {
   "needs-name": ["Needs a name", "attn"], "tv-review": ["In review folder", "attn"], "tv-partial": ["Some episodes failed", "bad"],
   "tv-ripped": ["Filed", "done"], "ripped": ["Filed", "done"], "present": ["Already had it", "done"],
-  "rip-failed": ["Failed", "bad"], "deferred-recovery": ["Finishing tonight", "attn"], "needs-title": ["Which title?", "attn"],
+  "rip-failed": ["Failed", "bad"], "deferred-recovery": ["Finishing tonight", "attn"], "needs-title": ["Which title?", "attn"], "needs-films": ["Name the films", "attn"], "films-next": ["Next film", "attn"],
   "no-space": ["Out of space", "bad"], "nas-stalled": ["Copy stalled", "bad"], "nas-down": ["Library offline", "bad"],
   "ambiguous": ["Already in library?", "attn"], "unknown": ["Library unreadable", "bad"], "no-name": ["Needs a name", "attn"],
   "no-feature": ["Nothing to rip", ""], "skip-override": ["Skipped", ""], "needs-recovery": ["Needs recovery", "attn"],
@@ -208,7 +208,8 @@ function badge(result) {
   const [text, tone] = RESULT[result] || [result || "–", ""];
   return el("span", "shrink-0 rounded-full px-2 py-0.5 text-xs font-medium " + TONE[tone], text);
 }
-const WAITING = { "needs-title": "Which title is the movie?", "needs-name": "Which film is it?", "no-name": "Needs a name",
+const WAITING = { "needs-title": "Which title is the movie?", "needs-films": "Which films are on this disc?",
+                  "needs-name": "Which film is it?", "no-name": "Needs a name",
                   "ambiguous": "Already in the library?", "unknown": "Couldn't check the library" };
 
 /* ---------- header and controls ---------- */
@@ -303,7 +304,25 @@ function renderWaiting() {
     const why = el("p", "text-sm text-slate-500 dark:text-slate-400",
                    sentences([d.reason, d.in_tray ? "in the drive; it isn't read again until you answer" : `seen ${when(d.when)}`]));
     head.append(q, name, why); li.append(head);
-    if (d.result === "needs-title") {
+    if (d.result === "needs-films") {
+      // Several different films: name each one (it's filed on its own), or leave it out.
+      const list = el("ul", "grid gap-2");
+      for (const c of d.candidates || []) {
+        const row = el("li", "grid gap-2 rounded-xl border border-slate-200 p-3 dark:border-slate-700");
+        row.append(el("p", "text-sm font-medium", `Title ${c.id}` + (c.length ? ` · ${c.length}` : "")),
+                   el("p", "text-xs text-slate-500 dark:text-slate-400",
+                      [`${c.chapters || 0} chapters`, c.gb ? `${c.gb} GB` : "", c.playlist, (c.audio || []).join(", ")].filter(Boolean).join(" · ")));
+        const f = el("form", "flex flex-wrap gap-2");
+        const inp = el("input", "min-w-48 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm shadow-sm placeholder:text-slate-400 focus:border-indigo-500 focus:outline-2 focus:outline-indigo-500/30 dark:border-slate-700 dark:bg-slate-950");
+        inp.placeholder = "This film's name, like Kronk's New Groove (2005)"; inp.setAttribute("aria-label", `Name for title ${c.id}`);
+        const save = el("button", "rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-indigo-500 disabled:opacity-50", "Save and rip");
+        save.type = "submit";
+        f.append(inp, save, button("Don't rip", "secondary", () => answer(d, { title: c.id, skip: true })));
+        f.addEventListener("submit", async e => { e.preventDefault(); save.disabled = true; try { await answer(d, { title: c.id, name: inp.value }); } finally { save.disabled = false; } });
+        row.append(f); list.append(row);
+      }
+      li.append(list, el("p", "text-xs text-slate-500 dark:text-slate-400", "These titles are different films. Each one you name is ripped and filed on its own."));
+    } else if (d.result === "needs-title") {
       const list = el("ul", "grid gap-2");
       for (const c of d.candidates || []) {
         const row = el("li", "flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700");

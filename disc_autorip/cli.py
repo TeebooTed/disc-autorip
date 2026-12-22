@@ -151,7 +151,7 @@ def main():
         o = detect.find_override(detect.load_overrides(), detect.disc_fingerprint(label, disc.get(2, ""), tl), label, disc.get(2, ""))
         po = detect.parse_override(o) if o else None
         if po and po["kind"] == "tv": label_tv = True
-        kind, main = detect.classify(tl, label_tv, force_movie=bool(po and po["kind"] == "movie"))
+        kind, main = detect.classify(tl, label_tv, force_movie=bool(po and po["kind"] in ("movie", "films")))
         print("names:", detect.candidate_names(disc, label)); print("label_tv:", label_tv, "override:", po)
         if kind == "tv":
             print("classify: tv, episodes:", [(e["id"], e["secs"] // 60) for e in main])
@@ -182,5 +182,9 @@ def main():
                     print(f"  title {e['id']} -> {library.nas_review_dir()}/{lbl}/{lbl} - part {i+1:02d} (title {e['id']}).mkv")
         else:
             print("classify:", (kind, main if kind != "movie" else {k: main[k] for k in ("id", "secs", "bytes")}))
+            films = detect.distinct_features(tl) if kind == "movie" else []
+            if len(films) >= 2:
+                print("different films (each ripped and filed on its own):",
+                      [(t["id"], t["secs"] // 60, t["chapters"]) for t in films])
         sys.exit(0)
     ap.print_help()
