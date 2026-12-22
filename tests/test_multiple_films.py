@@ -59,6 +59,23 @@ class Detect(unittest.TestCase):
         kind, main = d.classify(tl(title(0, 110, [1, 2, 3], gb=25), title(1, 30, [8]), title(2, 28, [9]), title(3, 26, [7])))
         self.assertEqual((kind, main["id"]), ("movie", 0))
 
+    def test_episodes_besides_one_longer_title_are_tv(self):
+        """Dark Crystal: Age of Resistance disc 2: four 45-50 minute episodes and an 83-minute making-of."""
+        disc2 = tl(title(0, 45.7, [0], gb=3.7), title(1, 48.9, [1], gb=3.9), title(2, 45.4, [2], gb=3.6),
+                   title(3, 49.5, [3], gb=3.9), title(4, 82.8, [4], gb=5.4))
+        kind, eps = self.d.classify(disc2, "")
+        self.assertEqual((kind, [t["id"] for t in eps]), ("tv", [0, 1, 2, 3]))
+
+    def test_a_film_with_long_documentaries_is_still_a_film(self):
+        d = self.d
+        # three 40-minute documentaries beside a 100-minute film: each is under half the film
+        kind, main = d.classify(tl(title(0, 100, [1, 2], gb=25), title(1, 40, [8], gb=4), title(2, 41, [9], gb=4),
+                                   title(3, 39, [7], gb=4)))
+        self.assertEqual((kind, main["id"]), ("movie", 0))
+        # only two long extras: not enough to be episodes
+        kind, main = d.classify(tl(title(0, 90, [1, 2], gb=25), title(1, 50, [8], gb=4), title(2, 50, [9], gb=4)))
+        self.assertEqual((kind, main["id"]), ("movie", 0))
+
     def test_films_name(self):
         po = self.d.parse_override("FILMS: 0=The Emperor's New Groove (2000) | 1=Kronk's New Groove (2005)")
         self.assertEqual(po["kind"], "films")

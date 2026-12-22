@@ -1,0 +1,172 @@
+{
+ "format": 1,
+ "version": "1.1.0",
+ "when": "2026-12-21T19:25:53",
+ "fingerprint": "CINDERELLA_2_AND_3 DOUBLE|Cinderella II and III Double Feature|7|4437|35867387904",
+ "label": "CINDERELLA_2_AND_3 DOUBLE",
+ "disc_name": "Cinderella II and III Double Feature",
+ "disc_type": "Blu-ray disc",
+ "label_says_tv": "",
+ "force_movie": false,
+ "settings": {
+  "general.min_length_sec": "2700",
+  "general.short_feature_min_sec": "900",
+  "general.tv_episode_min_sec": "900",
+  "general.tv_episode_min_count": "3"
+ },
+ "picked": {
+  "kind": "movie",
+  "titles": [
+   1
+  ]
+ },
+ "titles": [
+  {
+   "id": 1,
+   "secs": 4437,
+   "bytes": 17313835008,
+   "chapters": 16,
+   "file": "Cinderella II and III Double Feature_t01.mkv",
+   "name": "Cinderella II and III Double Feature",
+   "seg_order": [
+    882
+   ],
+   "audio_langs": [
+    "eng",
+    "fra",
+    "spa"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4 AVC High@L4.1"
+   }
+  },
+  {
+   "id": 0,
+   "secs": 4407,
+   "bytes": 15918551040,
+   "chapters": 14,
+   "file": "Cinderella II and III Double Feature_t00.mkv",
+   "name": "Cinderella II and III Double Feature",
+   "seg_order": [
+    800
+   ],
+   "audio_langs": [
+    "eng",
+    "fra",
+    "spa"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4 AVC High@L4.1"
+   }
+  },
+  {
+   "id": 5,
+   "secs": 352,
+   "bytes": 407549952,
+   "chapters": 0,
+   "file": "Cinderella II and III Double Feature_t05.mkv",
+   "name": "Cinderella II and III Double Feature",
+   "seg_order": [
+    885
+   ],
+   "audio_langs": [
+    "eng",
+    "spa"
+   ],
+   "video": {
+    "w": 720,
+    "h": 480,
+    "codec": "Mpeg4 AVC High@L3.2"
+   }
+  },
+  {
+   "id": 4,
+   "secs": 293,
+   "bytes": 711383040,
+   "chapters": 0,
+   "file": "Cinderella II and III Double Feature_t04.mkv",
+   "name": "Cinderella II and III Double Feature",
+   "seg_order": [
+    884
+   ],
+   "audio_langs": [
+    "eng"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4 AVC High@L4.1"
+   }
+  },
+  {
+   "id": 6,
+   "secs": 265,
+   "bytes": 650360832,
+   "chapters": 0,
+   "file": "Cinderella II and III Double Feature_t06.mkv",
+   "name": "Cinderella II and III Double Feature",
+   "seg_order": [
+    886
+   ],
+   "audio_langs": [
+    "eng"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4 AVC High@L4.1"
+   }
+  },
+  {
+   "id": 3,
+   "secs": 251,
+   "bytes": 610473984,
+   "chapters": 0,
+   "file": "Cinderella II and III Double Feature_t03.mkv",
+   "name": "Cinderella II and III Double Feature",
+   "seg_order": [
+    883
+   ],
+   "audio_langs": [
+    "eng"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4 AVC High@L4.1"
+   }
+  },
+  {
+   "id": 2,
+   "secs": 231,
+   "bytes": 255234048,
+   "chapters": 0,
+   "file": "Cinderella II and III Double Feature_t02.mkv",
+   "name": "Cinderella II and III Double Feature",
+   "seg_order": [
+    252
+   ],
+   "audio_langs": [
+    "eng"
+   ],
+   "video": {
+    "w": 720,
+    "h": 480,
+    "codec": "Mpeg4 AVC High@L3.2"
+   }
+  }
+ ],
+ "source": "Saved with Save disc report (1.1.0) by a tester, 2026-12-21.",
+ "expected": {
+  "kind": "films",
+  "titles": [
+   0,
+   1
+  ],
+  "notes": "Two different films (segments 800 and 882). 1.1.0 stopped as ambiguous: Cinderella (1950) was in the library."
+ }
+}
