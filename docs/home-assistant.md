@@ -184,7 +184,8 @@ entities:
 ## Commands for automations
 
 Everything the buttons do can be sent with `mqtt.publish` (with the default topic prefix and node id
-`disc_autorip_<computer name>`; the node id is shown in `state/mqtt_status.json` and in the device's MQTT info):
+`disc_autorip_<computer name>`, made the first time and kept in `state/mqtt_node_id`; the node id is shown in
+`state/mqtt_status.json` and in the device's MQTT info):
 
 | Topic | Payload |
 |---|---|
@@ -229,5 +230,11 @@ can delete the `homeassistant/+/disc_autorip_*` and `disc_autorip/#` topics if y
   reinstall the background job so the bridge runs through `mqtt-relay.sh` (above).
 * **The device doesn't appear**: check **Settings > Devices & services > MQTT** is set up, and that the discovery
   prefix (`homeassistant`) matches. `logs/homeassistant.log` says whether the bridge connected.
+* **Every entity shows Unavailable, and a second device with `_2` entities appeared**: the node id changed. In
+  versions up to 1.1.0, a blank `node_id` followed the computer's name, which can change (a router's DNS change can
+  turn `OfficeMini` into `Office-Mac-mini.local`). Now it is kept in `state/mqtt_node_id` and doesn't change. To
+  go back to the old device, put its id (the part after `disc_autorip/` in its topics, like
+  `disc_autorip_officemini`) in that file, or as `node_id` in `config.ini`, and restart the add-on or the app. Then
+  delete the new device in Home Assistant (**Settings > Devices & services > MQTT**).
 * **Buttons on the phone do nothing**: the blueprint's answer topic must be `<topic prefix>/action`
   (`disc_autorip/action` unless you changed it).

@@ -8,6 +8,10 @@
 # match by fingerprint, because lots of unrelated discs share them.
 #
 # Movies:  Title (Year)              -> rip the main movie as Title (Year)/Title (Year).mkv
+#          FILMS: 0=A (Year) | 1=B (Year)
+#                                    -> a disc with different films (a double feature): rip title 0 as A and title
+#                                       1 as B, each in its own folder. Titles left out aren't ripped; the disc asks
+#                                       about them until each is named or left out
 # Any:     SKIP                      -> never rip this disc
 # TV:      TV: Show | S01            -> rip each episode as <TV folder>/Show/Season 01/Show - S01Exx.mkv,
 #                                       continuing the episode numbers from the previous disc
@@ -21,6 +25,7 @@
 #
 # Examples (remove the leading "# " to use one):
 # THE_MATRIX	The Matrix (1999)
+# EMPERORS AND KRONKS NEW GROOVE	FILMS: 0=The Emperor's New Groove (2000) | 1=Kronk's New Groove (2005)
 # FRIENDS_S1_D1	TV: Friends | S01
 # FRIENDS_S1_D2	TV: Friends | S01 | E05
 # fp:DVD_VIDEO|Cowboy Bebop Vol 2|6|1500|7310000000	TV: Cowboy Bebop | S01 | E06

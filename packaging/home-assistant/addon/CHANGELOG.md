@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Home Assistant's device for Disc Autorip no longer changes when the computer's name does. With `node_id` blank,
+  the id is made once and kept in `state/mqtt_node_id`; an install whose name already changed keeps the device it
+  last connected as. Before, a name change (for example after a router's DNS change) made a second device with `_2`
+  entities, and every entity of the first showed Unavailable.
+- Disc reports also keep MakeMKV's fields for each title and its audio and subtitle tracks in order, with their
+  flags and names, for discs whose titles differ only there (a shorts collection's English and French playlists).
+
 ## 1.1.0
 
 - A disc with two or more different films (a double feature or collection) no longer has all but the longest
