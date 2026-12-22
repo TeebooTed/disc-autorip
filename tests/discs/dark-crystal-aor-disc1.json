@@ -1,0 +1,152 @@
+{
+ "format": 1,
+ "version": "1.1.0",
+ "when": "2026-12-21T20:15:49",
+ "fingerprint": "2_22_2026|DarkCrystal_AOR_D1|6|3598|22342754304",
+ "label": "2_22_2026",
+ "disc_name": "DarkCrystal_AOR_D1",
+ "disc_type": "Blu-ray disc",
+ "label_says_tv": "",
+ "force_movie": false,
+ "settings": {
+  "general.min_length_sec": "2700",
+  "general.short_feature_min_sec": "900",
+  "general.tv_episode_min_sec": "900",
+  "general.tv_episode_min_count": "3"
+ },
+ "picked": {
+  "kind": "movie",
+  "titles": [
+   0
+  ]
+ },
+ "titles": [
+  {
+   "id": 0,
+   "secs": 3598,
+   "bytes": 4432840704,
+   "chapters": 6,
+   "file": "DarkCrystal_AOR_D1_t00.mkv",
+   "name": "DarkCrystal_AOR_D1",
+   "seg_order": [
+    0
+   ],
+   "audio_langs": [
+    "und"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4 AVC Main@L4.0"
+   }
+  },
+  {
+   "id": 5,
+   "secs": 3061,
+   "bytes": 3707707392,
+   "chapters": 5,
+   "file": "DarkCrystal_AOR_D1_t05.mkv",
+   "name": "DarkCrystal_AOR_D1",
+   "seg_order": [
+    5
+   ],
+   "audio_langs": [
+    "und"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4 AVC Main@L4.0"
+   }
+  },
+  {
+   "id": 2,
+   "secs": 3053,
+   "bytes": 3688083456,
+   "chapters": 5,
+   "file": "DarkCrystal_AOR_D1_t02.mkv",
+   "name": "DarkCrystal_AOR_D1",
+   "seg_order": [
+    2
+   ],
+   "audio_langs": [
+    "und"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4 AVC Main@L4.0"
+   }
+  },
+  {
+   "id": 4,
+   "secs": 2929,
+   "bytes": 3541100544,
+   "chapters": 5,
+   "file": "DarkCrystal_AOR_D1_t04.mkv",
+   "name": "DarkCrystal_AOR_D1",
+   "seg_order": [
+    4
+   ],
+   "audio_langs": [
+    "und"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4 AVC Main@L4.0"
+   }
+  },
+  {
+   "id": 1,
+   "secs": 2859,
+   "bytes": 3467096064,
+   "chapters": 5,
+   "file": "DarkCrystal_AOR_D1_t01.mkv",
+   "name": "DarkCrystal_AOR_D1",
+   "seg_order": [
+    1
+   ],
+   "audio_langs": [
+    "und"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4 AVC Main@L4.0"
+   }
+  },
+  {
+   "id": 3,
+   "secs": 2857,
+   "bytes": 3505926144,
+   "chapters": 5,
+   "file": "DarkCrystal_AOR_D1_t03.mkv",
+   "name": "DarkCrystal_AOR_D1",
+   "seg_order": [
+    3
+   ],
+   "audio_langs": [
+    "und"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4 AVC Main@L4.0"
+   }
+  }
+ ],
+ "source": "Saved with Save disc report (1.1.0) by a tester, 2026-12-21.",
+ "expected": {
+  "kind": "tv",
+  "titles": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5
+  ],
+  "notes": "Six episodes of 47-60 minutes, no TV words in the label (2_22_2026). 1.1.0 ripped title 0 as a film."
+ }
+}

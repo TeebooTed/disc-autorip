@@ -7,7 +7,7 @@
   you name is ripped and filed on its own; **Don't rip title N** leaves one out. The titles ripped and left are kept
   with the disc, so putting it back in offers what's left.
 - A disc of three or more episode-length titles of different lengths (45-60 minutes) is ripped as TV, not taken for a
-  film of a similar name in the library.
+  film of a similar name in the library, also when it has one longer extra such as a making-of.
 - English is made the default audio track when the title has it (Default audio, under Audio and subtitles), even
   when the disc flags a dubbed track as its default.
 - A disc whose main program is shorter than 45 minutes (a 22-minute special) is ripped when that title clearly stands

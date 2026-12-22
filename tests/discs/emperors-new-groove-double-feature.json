@@ -1,16 +1,16 @@
 {
  "format": 1,
  "version": "1.1.0",
- "when": "2026-12-21T00:00:00",
- "source": "Rebuilt from the 2026-12-21 double-feature report (the two films only: lengths, chapters, sizes and segment orders as reported; the extras weren't listed, and the disc name and audio are placeholders). Replace with the saved report when there is one.",
- "fingerprint": "EMPERORS AND KRONKS NEW GROOVE|The Emperor's New Groove / Kronk's New Groove|2|4703|44033703936",
+ "when": "2026-12-21T22:49:23",
+ "fingerprint": "EMPERORS AND KRONKS NEW GROOVE|The Emperor's New Groove And Kronk's New Groove 2-Movie Collection 2013|5|4703|46625550336",
  "label": "EMPERORS AND KRONKS NEW GROOVE",
- "disc_name": "The Emperor's New Groove / Kronk's New Groove",
+ "disc_name": "The Emperor's New Groove And Kronk's New Groove 2-Movie Collection 2013",
  "disc_type": "Blu-ray disc",
  "label_says_tv": "",
  "force_movie": false,
  "settings": {
   "general.min_length_sec": "2700",
+  "general.short_feature_min_sec": "900",
   "general.tv_episode_min_sec": "900",
   "general.tv_episode_min_count": "3"
  },
@@ -20,21 +20,22 @@
    0
   ]
  },
- "result": "ripped",
  "titles": [
   {
    "id": 0,
    "secs": 4703,
-   "bytes": 22870700851,
+   "bytes": 22951391232,
    "chapters": 28,
-   "file": "00800.mpls",
-   "name": "The Emperor's New Groove / Kronk's New Groove",
+   "file": "The Emperor's New Groove And Kronk's New Groove 2-Movie Collection 2013_t00.mkv",
+   "name": "The Emperor's New Groove And Kronk's New Groove 2-Movie Collection 2013",
    "seg_order": [
     3
    ],
    "audio_langs": [
     "eng",
-    "fra"
+    "fra",
+    "rus",
+    "spa"
    ],
    "video": {
     "w": 1920,
@@ -45,15 +46,86 @@
   {
    "id": 1,
    "secs": 4494,
-   "bytes": 22011707392,
+   "bytes": 22018332672,
    "chapters": 20,
-   "file": "00801.mpls",
-   "name": "The Emperor's New Groove / Kronk's New Groove",
+   "file": "The Emperor's New Groove And Kronk's New Groove 2-Movie Collection 2013_t01.mkv",
+   "name": "The Emperor's New Groove And Kronk's New Groove 2-Movie Collection 2013",
    "seg_order": [
     43
    ],
    "audio_langs": [
     "eng",
+    "fra",
+    "rus",
+    "spa"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4 AVC High@L4.1"
+   }
+  },
+  {
+   "id": 3,
+   "secs": 239,
+   "bytes": 653783040,
+   "chapters": 6,
+   "file": "The Emperor's New Groove And Kronk's New Groove 2-Movie Collection 2013_t03.mkv",
+   "name": "The Emperor's New Groove And Kronk's New Groove 2-Movie Collection 2013",
+   "seg_order": [
+    6,
+    7,
+    8,
+    20,
+    21,
+    22
+   ],
+   "audio_langs": [
+    "eng"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4 AVC High@L4.1"
+   }
+  },
+  {
+   "id": 4,
+   "secs": 225,
+   "bytes": 624082944,
+   "chapters": 4,
+   "file": "The Emperor's New Groove And Kronk's New Groove 2-Movie Collection 2013_t04.mkv",
+   "name": "The Emperor's New Groove And Kronk's New Groove 2-Movie Collection 2013",
+   "seg_order": [
+    6,
+    8,
+    21,
+    22
+   ],
+   "audio_langs": [
+    "eng",
+    "fra",
+    "spa"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4 AVC High@L4.1"
+   }
+  },
+  {
+   "id": 2,
+   "secs": 133,
+   "bytes": 377960448,
+   "chapters": 3,
+   "file": "The Emperor's New Groove And Kronk's New Groove 2-Movie Collection 2013_t02.mkv",
+   "name": "The Emperor's New Groove And Kronk's New Groove 2-Movie Collection 2013",
+   "seg_order": [
+    8,
+    21,
+    22
+   ],
+   "audio_langs": [
     "fra"
    ],
    "video": {
@@ -63,12 +135,13 @@
    }
   }
  ],
+ "source": "Saved with Save disc report (1.1.0) by a tester, 2026-12-21.",
  "expected": {
   "kind": "films",
   "titles": [
    0,
    1
   ],
-  "notes": "Two different films (disjoint segments). 1.1.0 ripped title 0 only and marked the disc ripped."
+  "notes": "Two different films (segments 3 and 43, nothing shared). 1.1.0 ripped title 0 only and marked the disc ripped."
  }
 }

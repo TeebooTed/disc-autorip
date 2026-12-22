@@ -1,0 +1,131 @@
+{
+ "format": 1,
+ "version": "1.1.0",
+ "when": "2026-12-21T21:04:06",
+ "fingerprint": "2_21_2026|DarkCrystal_AOR_D2|5|4969|20599977984",
+ "label": "2_21_2026",
+ "disc_name": "DarkCrystal_AOR_D2",
+ "disc_type": "Blu-ray disc",
+ "label_says_tv": "",
+ "force_movie": false,
+ "settings": {
+  "general.min_length_sec": "2700",
+  "general.short_feature_min_sec": "900",
+  "general.tv_episode_min_sec": "900",
+  "general.tv_episode_min_count": "3"
+ },
+ "picked": {
+  "kind": "movie",
+  "titles": [
+   4
+  ]
+ },
+ "titles": [
+  {
+   "id": 4,
+   "secs": 4969,
+   "bytes": 5391353856,
+   "chapters": 8,
+   "file": "DarkCrystal_AOR_D2_t04.mkv",
+   "name": "DarkCrystal_AOR_D2",
+   "seg_order": [
+    4
+   ],
+   "audio_langs": [
+    "und"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4 AVC High@L4.1"
+   }
+  },
+  {
+   "id": 3,
+   "secs": 2970,
+   "bytes": 3962136576,
+   "chapters": 5,
+   "file": "DarkCrystal_AOR_D2_t03.mkv",
+   "name": "DarkCrystal_AOR_D2",
+   "seg_order": [
+    3
+   ],
+   "audio_langs": [
+    "und"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4 AVC Main@L4.0"
+   }
+  },
+  {
+   "id": 1,
+   "secs": 2934,
+   "bytes": 3934445568,
+   "chapters": 5,
+   "file": "DarkCrystal_AOR_D2_t01.mkv",
+   "name": "DarkCrystal_AOR_D2",
+   "seg_order": [
+    1
+   ],
+   "audio_langs": [
+    "und"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4 AVC Main@L4.0"
+   }
+  },
+  {
+   "id": 0,
+   "secs": 2742,
+   "bytes": 3679401984,
+   "chapters": 5,
+   "file": "DarkCrystal_AOR_D2_t00.mkv",
+   "name": "DarkCrystal_AOR_D2",
+   "seg_order": [
+    0
+   ],
+   "audio_langs": [
+    "und"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4 AVC Main@L4.0"
+   }
+  },
+  {
+   "id": 2,
+   "secs": 2722,
+   "bytes": 3632640000,
+   "chapters": 5,
+   "file": "DarkCrystal_AOR_D2_t02.mkv",
+   "name": "DarkCrystal_AOR_D2",
+   "seg_order": [
+    2
+   ],
+   "audio_langs": [
+    "und"
+   ],
+   "video": {
+    "w": 1920,
+    "h": 1080,
+    "codec": "Mpeg4 AVC Main@L4.0"
+   }
+  }
+ ],
+ "source": "Saved with Save disc report (1.1.0) by a tester, 2026-12-21.",
+ "expected": {
+  "kind": "tv",
+  "titles": [
+   0,
+   1,
+   2,
+   3
+  ],
+  "notes": "Four episodes of 45-50 minutes and an 83-minute title (4, likely the making-of; another video profile). 1.1.0 ripped title 4 as a film."
+ }
+}

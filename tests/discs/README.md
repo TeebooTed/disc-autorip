@@ -21,8 +21,5 @@ version chose. `picked` and `result` are only for reference; the test uses `expe
 
 `lego-star-wars-padawan-menace.json` is Dale's report for a disc 1.1.0 skipped: a 22-minute special with extras.
 
-`emperors-new-groove-double-feature.json` was rebuilt from a report's numbers for its two films; replace it with
-the saved report.
-
 `big-hero-6-synthetic.json` was made by hand from the v0.16 breakdown. It shows the format, and should be replaced by
 a real report.

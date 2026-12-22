@@ -212,6 +212,17 @@ def distinct_episodes(tlist):
     if any(t["secs"] > hi and not made_of_others(t, eps) for t in tlist): return []
     return sorted(eps, key=lambda x: x["id"])
 
+def episodes_outweigh(eps, others):
+    """A TV disc with one longer title besides its episodes (The Dark Crystal: Age of Resistance disc 2: four
+    45-50 minute episodes and an 83-minute making-of), told from a film with featurettes, without a TV label: at
+    least tv_episode_min_count episodes, none sharing segments with each other or a longer title, together at least
+    twice the longest of those, and each at least half as long as it (a film's featurettes are a fraction of it)."""
+    need = int(config.c("general", "tv_episode_min_count", "3"))
+    if len(eps) < need or not all(t.get("segments") for t in eps + others): return False
+    if any(not disjoint(a, b) for i, a in enumerate(eps) for b in eps[i + 1:] + others): return False
+    longest = max(t["secs"] for t in others)
+    return sum(t["secs"] for t in eps) >= 2 * longest and min(t["secs"] for t in eps) >= 0.5 * longest
+
 def classify(tlist, label_says_tv=False, force_movie=False):
     """Return ('movie', main_title) or ('tv', [episode titles]) or ('none', None).
     Movies: main movie only = the longest title (extras are not ripped), or the plain version of it when the
@@ -253,7 +264,7 @@ def classify(tlist, label_says_tv=False, force_movie=False):
         if keep: return "tv", sorted(keep, key=lambda x: x["id"])
     if eps:
         others = [t for t in feature if t not in eps and not is_playall(t, eps) and t["id"] not in pa]
-        if not others:
+        if not others or episodes_outweigh(eps, others):
             return "tv", eps
     if pa and not label_says_tv:
         keep = episodes_besides(pa)
