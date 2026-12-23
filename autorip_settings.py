@@ -435,15 +435,17 @@ def question_for(d):
     return REASONS.get(d.get("result"), d.get("result") or "")
 
 def waiting_disc(drive=None):
-    """The disc that waits for you: the one in the drive, else the latest one that does (None if none)."""
-    ds = [d for d in recent_discs(limit=50, drive=drive) if d["result"] in WAITING]
-    hit = next((d for d in ds if d["in_tray"]), None)
+    """The disc Home Assistant's Disc name and Movie title answer: the waiting disc in the drive; with the drive
+    empty, the last disc read, if it waits. None otherwise.
+    Never an older disc: a disc is in the drive but isn't waiting (it was just named and is being read again, or
+    it's handled), or a later disc was read since. 2026-12-22: a name typed for a disc just ripped (a TV disc,
+    in the review folder) was saved for a double feature from the night before that still waited for a film's
+    name. An older waiting disc is answered on the settings screen, where each disc has its own buttons."""
+    ds = recent_discs(limit=50, drive=drive)
+    hit = next((d for d in ds if d["in_tray"] and d["result"] in WAITING), None)
     if hit: return hit
-    # A disc is in the drive but isn't waiting (it was just named and is being read again, or it's already
-    # handled): don't fall back to an older disc that isn't in the drive, or a name typed for the disc in the
-    # drive would be saved for that other disc.
     if (drive or drive_status()) == "disc": return None
-    return ds[0] if ds else None
+    return ds[0] if ds and ds[0]["result"] in WAITING else None
 
 def films_value(films):
     """The saved name of a disc with several films: 'FILMS: 0=Name (Year) | 1=Name (Year)'."""

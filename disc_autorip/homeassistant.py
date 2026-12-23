@@ -310,6 +310,13 @@ def last_history():
         except ValueError: continue
     return {}
 
+def open_questions(S):
+    """The upgrade questions still to answer, newest first: what the Upgrade question sensor shows (the first) and
+    what the Upgrade and Keep library copy buttons answer (the same first one). One list for both, so the sensor
+    never shows a question the buttons say isn't there. A disc's question closes when it leaves the drive
+    (run.settle_left_drive), so this is the disc in the drive, or one just taken out."""
+    return [q for q in S.upgrade_lists()[0] if not q.get("decision")]
+
 def snapshot(drive=None):
     """(state, {attribute topic suffix: payload}) from disc-autorip's files."""
     S = _settings_module()
@@ -317,8 +324,7 @@ def snapshot(drive=None):
     busy = S.busy()
     pr = (S.read_progress() or {}) if busy else {}
     on = cfg.get("general.enabled") == "true"; practice = cfg.get("general.dry_run") == "true"
-    questions, _kept = S.upgrade_lists()
-    open_q = [q for q in questions if not q.get("decision")]
+    open_q = open_questions(S)
     needs = S.needs_recovery_discs()
     attention = [d for d in S.recent_discs(limit=50) if d.get("result") in ATTENTION]
     last = last_history()
@@ -503,11 +509,13 @@ class Bridge:
                 config.log(f"Home Assistant: film name for {w['label']}: {msg}")
                 if not ok: raise ValueError(msg)
                 self.film_pick.pop(w["fp"], None)
+                self.notification_event("Film named", f"{w['label']}: {msg}", [], w["fp"], True, "info")
                 return
             ok, msg = S.answer_disc(w["fp"], name=text)
             config.log(f"Home Assistant: name for {w['label']}: {msg}")
             if not ok:
                 self.notification_event("Disc not named", msg, [], w["fp"], False, "info"); raise ValueError(msg)
+            self.notification_event("Disc named", f"{w['label']}: {msg}", [], w["fp"], True, "info")
         elif what == "requeue":
             j = json.loads(text) if text.startswith("{") else {"id": text}
             fp = self.fp_for(j.get("fp") or "", j.get("id") or "")
@@ -536,7 +544,7 @@ class Bridge:
         if not ok: raise ValueError(msg)
 
     def open_questions(self):
-        return [q for q in _settings_module().upgrade_lists()[0] if not q.get("decision")]
+        return open_questions(_settings_module())
 
     def fp_for(self, fp, id_, quiet=False):
         S = _settings_module()
