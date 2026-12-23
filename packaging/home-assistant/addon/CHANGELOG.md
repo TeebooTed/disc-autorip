@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- An upgrade question no longer outlives its disc. Keep library copy on a disc that's already out closes the
+  question at once (before, it waited for the disc to be read again, and the question stayed). A question left
+  unanswered closes when the disc is taken out or another goes in, and is asked again when the disc is back.
+- A name typed in Disc name goes only to the disc in the drive, or with the drive empty, to the last disc read if it
+  waits; before, it could go to a disc from hours earlier that still waited for a name. A notification says which
+  disc got the name.
+- A double feature taken out between films is marked Films left instead of waiting forever; put back in, the films
+  not ripped yet are ripped or asked about again.
 - Home Assistant's device for Disc Autorip no longer changes when the computer's name does. With `node_id` blank,
   the id is made once and kept in `state/mqtt_node_id`; an install whose name already changed keeps the device it
   last connected as. Before, a name change (for example after a router's DNS change) made a second device with `_2`

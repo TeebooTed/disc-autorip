@@ -20,6 +20,8 @@ import datetime, json, os, subprocess
 from . import config, detect, host, library
 
 QUESTION = "upgrade-question"
+KEPT = "kept-library-copy"
+EXPIRED = "question-expired"   # unanswered, and the disc left the drive: asked again when it is back
 CHOICES = ("upgrade", "keep")
 NAMES = {1: "DVD", 2: "Blu-ray", 3: "4K UHD Blu-ray"}
 
@@ -180,21 +182,55 @@ def dest_for(old):
     return os.path.splitext(old)[0] + ".mkv"
 
 # ---------------- answers (the menu-bar app, the settings screen, --answer) ----------------
-def answer(fp, choice, state_file=None):
-    """Record the answer to an open upgrade question. Returns (ok, message)."""
+def answer(fp, choice, state_file=None, in_drive=None):
+    """Record the answer to an upgrade question. Returns (ok, message).
+    keep: with the disc in the drive, the next pass ejects it and records kept-library-copy. With the disc gone
+    (ejected, or another disc in), it is settled now: before, the answer waited for a pass that never came, and the
+    question stayed open (2026-12-22: two ejected discs' questions, and Keep library copy said there was none).
+    upgrade: done when the disc is in the drive (now, or when it's put back in).
+    in_drive: whether the disc is in the drive; None = the drive's own record."""
     if choice not in CHOICES: return False, "The answer is upgrade or keep."
+    if in_drive is None:
+        from . import drive
+        in_drive = drive.still_in_tray(fp)
     p = state_file or config.path("general", "state_file")
     with config.state_lock(p):
         try: st = config.read_state_file(p)
         except config.StateCorrupt as e: return False, str(e)
         e = st.get(fp)
-        if not e or e.get("result") != QUESTION: return False, "That disc has no open upgrade question."
-        e["decision"] = choice
-        e["answered"] = datetime.datetime.now().isoformat(timespec="seconds")
+        if e and e.get("result") == EXPIRED and choice == "keep": in_drive = False    # already out of the drive
+        elif not e or e.get("result") != QUESTION:
+            if e and e.get("result") == EXPIRED:
+                return False, "That disc was taken out before it was answered. Put it back in to be asked again."
+            return False, "That disc has no open upgrade question."
+        now = datetime.datetime.now().isoformat(timespec="seconds")
+        e["decision"], e["answered"] = choice, now
+        if choice == "keep" and not in_drive:
+            e["result"], e["when"] = KEPT, now
         config.save_json_atomic(p, st)
-    config.log(f"upgrade question for {e.get('name') or fp}: answered {choice}")
-    return True, ("It will be ripped and the library copy replaced. The old file is kept." if choice == "upgrade"
-                  else "The library copy stays. The disc will be ejected.")
+    config.log(f"upgrade question for {e.get('name') or fp}: answered {choice}" +
+               ("" if in_drive or choice == "upgrade" else " (not in the drive: settled)"))
+    if choice == "upgrade":
+        return True, ("It will be ripped and the library copy replaced. The old file is kept." if in_drive else
+                      "It will be ripped and the library copy replaced when the disc is back in the drive.")
+    return True, ("The library copy stays. The disc will be ejected." if in_drive else "The library copy stays.")
+
+def settle_left(st, in_drive):
+    """Upgrade questions of discs no longer in the drive (taken out, or another disc in; in_drive: the disc in the
+    drive's fingerprint, or None): an answered keep is settled (kept-library-copy); an unanswered one expires, so it
+    isn't shown (or answered by Home Assistant's buttons) for a disc that's gone, and is asked again when the disc
+    is put back in. An answered upgrade stays: it is done when the disc is back. Changes st; returns the
+    fingerprints changed."""
+    now = datetime.datetime.now().isoformat(timespec="seconds")
+    changed = []
+    for fp, e in st.items():
+        if fp == in_drive or not isinstance(e, dict) or e.get("result") != QUESTION: continue
+        if e.get("decision") == "keep": e["result"] = KEPT
+        elif e.get("decision") == "upgrade": continue
+        else: e["result"] = EXPIRED
+        e["left_drive"] = now
+        changed.append(fp)
+    return changed
 
 def open_questions(st):
     out = []

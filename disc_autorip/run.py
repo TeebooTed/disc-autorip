@@ -34,6 +34,7 @@ def _run_locked():
         drive.start_hold(os.getpid() if config.LIVE_ONCE else 0)   # keep the disc seated even if the console is screen-locked
     if not drive.disc_present_quick():
         drive.tray_emptied()
+        settle_left_drive(None)
         idle_chores()
         return 0
     # The disc read last time is still in the drive and waits for you (which title, which name...): don't read it
@@ -43,6 +44,7 @@ def _run_locked():
         try: prev = config.load_state().get(seen)
         except config.StateCorrupt: prev = None
         if prev is not None and waiting_on_user(prev):
+            settle_left_drive(seen)
             idle_chores()
             return 0
     scan = drive.mkv_info()
@@ -50,6 +52,7 @@ def _run_locked():
     loaded = [d for d in drives if d["state"] == 2 and d["drive"]]
     if not loaded:
         drive.tray_emptied()
+        settle_left_drive(None)
         return 0
     d = loaded[0]
     info = drive.mkv_info(f"disc:{d['index']}")
@@ -60,6 +63,7 @@ def _run_locked():
     label_tv = detect.label_tv(label_text)
     fp = detect.disc_fingerprint(d["disc"], disc.get(2, ""), tlist)
     drive.note_seen(fp)
+    settle_left_drive(fp)
     o = detect.find_override(detect.load_overrides(), fp, d["disc"], disc.get(2, ""))
     po = detect.parse_override(o) if o else None
     if po and po["kind"] == "tv": label_tv = True
@@ -111,6 +115,8 @@ def _run_locked():
         config.log(f"disc {d['disc']!r} had nothing to rip last time; looking at its titles again")
     elif prev_result == "films-next":
         config.log(f"disc {d['disc']!r}: on to its next film")
+    elif prev_result == upgrade.EXPIRED and not drive.still_in_tray(fp):
+        config.log(f"disc {d['disc']!r} is back; its upgrade question wasn't answered before it was taken out")
     elif (prev or {}).get("titles_left") and prev_result not in WAITING_RESULTS and not drive.still_in_tray(fp):
         # A disc with more than one film, put back in: the films not ripped last time are offered again.
         config.log(f"disc {d['disc']!r} is back; title(s) {prev['titles_left']} weren't ripped last time")
@@ -427,6 +433,36 @@ def upgrade_done(done, up, replaced, saved, mins):
     return done("upgrade-review", eject_it=True, extra=info)
 
 # Results that wait for an answer (the disc stays in the drive and isn't read again until then).
+FILMS_LEFT = "films-left"     # a disc with several films taken out before they were all ripped
+
+def settle_left_drive(in_drive):
+    """Records of discs that are no longer in the drive (in_drive: the fingerprint of the disc in it, or None)
+    that only make sense while their disc is in it. 2026-12-22: questions and half-done double features from
+    days before stayed open, so Home Assistant showed an upgrade question for discs long gone, and a name typed
+    for a new disc went to an old one.
+    - an upgrade question: see upgrade.settle_left (answered keep: settled; unanswered: asked again when back);
+    - films-next (the next film named, to rip on the next pass): films-left; put back in, the films not ripped
+      yet are ripped or offered again (titles_left).
+    Read first without the lock, so a poll with nothing to settle doesn't write the state file."""
+    try: st = config.load_state()
+    except config.StateCorrupt: return
+    def stale(fp, e):
+        return fp != in_drive and isinstance(e, dict) and (
+            e.get("result") == "films-next" or (e.get("result") == upgrade.QUESTION and e.get("decision") != "upgrade"))
+    if not any(stale(fp, e) for fp, e in st.items()): return
+    def change(st):
+        out = upgrade.settle_left(st, in_drive)
+        now = datetime.datetime.now().isoformat(timespec="seconds")
+        for fp, e in st.items():
+            if fp != in_drive and isinstance(e, dict) and e.get("result") == "films-next":
+                e["result"], e["left_drive"] = FILMS_LEFT, now
+                out.append(fp)
+        return out
+    try: changed = config.update_state(change)
+    except config.StateCorrupt: return
+    for fp in changed:
+        config.log(f"disc {fp.split('|')[0]!r} is no longer in the drive; its open question is closed")
+
 WAITING_RESULTS = {"needs-title", "needs-name", "needs-films", "no-name", "ambiguous", "unknown", upgrade.QUESTION}
 # A film of a disc with several counts as done with these; the disc then goes on to its next film.
 FILM_DONE = {"ripped", "present", "copy-exists", "upgraded", "upgrade-review", "kept-library-copy", "dry-run"}

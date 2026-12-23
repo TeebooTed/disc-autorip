@@ -8,11 +8,11 @@ Disc Autorip can show up in Home Assistant as a device, through MQTT. Once it's 
 | **Disc**, **Stage**, **Progress**, **Time left**, **Recovery tier** | What the running rip is doing |
 | **Ripping**, **Disc in drive** | On/off sensors |
 | **Last result** | The last disc's result; its attributes hold the name, files and minutes |
-| **Upgrade question** | The open "upgrade this film?" question, or `none`; attributes list every open question |
+| **Upgrade question** | The open "upgrade this film?" question, or `none`; attributes list every open question. **Upgrade** and **Keep library copy** answer the one shown. A question closes when its disc leaves the drive (taken out, or another disc in), and is asked again when the disc is back |
 | **Needs recovery**, **Needs attention** | How many discs are waiting; attributes list them, with the reason |
 | **Waiting for you** | The disc that waits for a title or a name, like `Which title is the movie? Cars (6 titles look like the movie)`, or `none`. Attributes: each look-alike title (playlist, length, audio languages, chapters, size, and whether it plays in order), the library entries a near match was found for, whether it is in the drive, and what to do |
 | **Movie title** | Pick which title of the waiting disc is the movie. It is saved for that disc and the disc is read again and ripped. For a disc with different films (**Which films are on this disc?**), pick a film here, then type its name in **Disc name**; with no film picked, the name goes to the first film still to name. **Don't rip title N** leaves that film out |
-| **Disc name** | Type the waiting disc's name, like `Cars (2006)`: saved for that disc (keeping a title you picked), and the disc is read again and ripped |
+| **Disc name** | Type the waiting disc's name, like `Cars (2006)`: saved for that disc (keeping a title you picked), and the disc is read again and ripped. The waiting disc is the one in the drive, or with the drive empty, the last disc read if it waits; never an older one (name those on the settings screen). A notification says which disc got the name |
 | **Rip discs automatically**, **Practice mode** | Switches |
 | **Recovery mode** | `quick` or `full` |
 | **Eject**, **Upgrade**, **Keep library copy**, **Clear staged copies** | Buttons (Upgrade and Keep answer the open question; Clear staged copies removes leftover staging files whose library copies are verified) |
