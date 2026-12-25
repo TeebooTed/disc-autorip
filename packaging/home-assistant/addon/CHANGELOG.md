@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A disc stopped for disk space is ripped once there's room, while it's still in the drive, or when it's put back
+  in. Before, it was skipped for good, even after space was freed and the disc put back. The notification says
+  how much space the staging folder and the library have and need. A disc stopped because the library was offline
+  is tried again when it's put back in, and a disc left alone because it was already handled says so in the log.
 - An upgrade question no longer outlives its disc. Keep library copy on a disc that's already out closes the
   question at once (before, it waited for the disc to be read again, and the question stayed). A question left
   unanswered closes when the disc is taken out or another goes in, and is asked again when the disc is back.

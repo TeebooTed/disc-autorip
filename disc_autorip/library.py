@@ -179,6 +179,14 @@ class nas_watchdog:
 def free_bytes(p):
     return shutil.disk_usage(p).free
 
+def free_bytes_quick(p, timeout=15):
+    """free_bytes() in a separate process that is abandoned after timeout seconds, for checks made while idle (a
+    library share that dropped can hang a plain stat). None when it can't be told."""
+    ok, out = _run_abandon([sys.executable, "-c", "import shutil, sys; print(shutil.disk_usage(sys.argv[1]).free)", p],
+                           timeout)
+    try: return int(out.strip().splitlines()[-1]) if ok else None
+    except (ValueError, IndexError): return None
+
 # ---------------- main flow ----------------
 COPY_RETRIES = 6
 COPY_RETRY_SLEEP = 20

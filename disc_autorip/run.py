@@ -120,7 +120,24 @@ def _run_locked():
     elif (prev or {}).get("titles_left") and prev_result not in WAITING_RESULTS and not drive.still_in_tray(fp):
         # A disc with more than one film, put back in: the films not ripped last time are offered again.
         config.log(f"disc {d['disc']!r} is back; title(s) {prev['titles_left']} weren't ripped last time")
+    elif prev_result in RETRY_WHEN_BACK and not drive.still_in_tray(fp):
+        # Nothing was ripped (not enough space, the library offline): put back in, it's tried again.
+        config.log(f"disc {d['disc']!r} is back after {prev_result} ({prev.get('when', '')}); trying again")
+    elif prev_result == "no-space" and enough_space(prev) is not False:
+        config.log(f"disc {d['disc']!r}: " + ("there's enough disk space now; ripping it" if enough_space(prev) else
+                                             "set aside for disk space before; trying again"))
     elif prev is not None:
+        # Already handled while it sits in the drive: say so, once each time it's read (a disc that waits isn't
+        # read again every poll), so a disc that's left alone is never a mystery.
+        if prev_result == "no-space":
+            config.log(f"disc {d['disc']!r}: still not enough disk space ({space_text(prev)}); it's ripped once there "
+                       "is, or take it out and put it back")
+        elif prev_result in RETRY_WHEN_BACK:
+            config.log(f"disc {d['disc']!r}: not ripped ({prev_result}, {prev.get('when', '')}); take it out and put "
+                       "it back to try again")
+        else:
+            config.log(f"disc {d['disc']!r} was handled already ({prev_result or 'no result'}, {prev.get('when', '')}); "
+                       "not ripping it again. To rip it again, use Rip again on the settings screen")
         maintenance.maybe_start()
         return 0  # already handled this disc while it sits in the tray
     drive.mark_in_tray(fp)
@@ -314,7 +331,7 @@ def _run_locked():
     total = sum(t["bytes"] for t, _ in jobs)
     need = total + int(config.c("general", "staging_reserve_gb", "15")) * 2**30
     if library.free_bytes(staging) < need or library.free_bytes(library.lib_root()) < total * 1.05:
-        notify.notify("Disc not ripped", f"{name}: not enough disk space."); return done("no-space")
+        return no_space(name, need, total * 1.05, done)
     for t, dest in jobs:
         config.log(f"ripping: title {t['id']} ({t['secs']//60} min, {t['bytes']/2**30:.1f} GiB) -> {dest}")
     if config.DRY:
@@ -433,6 +450,42 @@ def upgrade_done(done, up, replaced, saved, mins):
     return done("upgrade-review", eject_it=True, extra=info)
 
 # Results that wait for an answer (the disc stays in the drive and isn't read again until then).
+RETRY_WHEN_BACK = {"no-space", "nas-down"}   # stopped before ripping: tried again when the disc goes back in
+
+def no_space(name, staging_need, library_need, done, kind_extra=None):
+    """Not enough space to rip the disc: recorded with what it needs, so it's ripped once there's room (checked
+    while it sits in the drive) or when it's put back in. 2026-12-25: a disc set aside for space was put back after
+    88 GB were freed and was skipped without a word, because no-space counted as handled for good."""
+    staging = config.path("general", "staging_dir")
+    have_s, have_l = library.free_bytes(staging), library.free_bytes_quick(library.lib_root())
+    need = {"need_staging": int(staging_need), "need_library": int(library_need)}
+    short = []
+    if have_s < staging_need: short.append(f"staging has {have_s / 2**30:.0f} GB free, needs {staging_need / 2**30:.0f} GB")
+    if have_l is not None and have_l < library_need:
+        short.append(f"{library.lib_word().lower()} has {have_l / 2**30:.0f} GB free, needs {library_need / 2**30:.0f} GB")
+    why = "; ".join(short) or "not enough disk space"
+    config.log(f"{name}: not enough disk space ({why}); ripped once there is, or when the disc is put back in")
+    notify.notify("Disc not ripped", f"{name}: not enough disk space ({why}). The disc stays in the drive and is "
+                  "ripped once there's room.")
+    return done("no-space", extra=dict(kind_extra or {}, name=name, reason=why, **need))
+
+def enough_space(prev):
+    """Whether there's now room for a disc set aside for space: True or False when its record says what it needs,
+    None for an older record, which doesn't say."""
+    ns, nl = (prev or {}).get("need_staging"), (prev or {}).get("need_library")
+    if not isinstance(ns, int) or not isinstance(nl, int): return None
+    try:
+        staging = config.path("general", "staging_dir"); os.makedirs(staging, exist_ok=True)
+        if library.free_bytes(staging) < ns: return False
+    except OSError: return False
+    have = library.free_bytes_quick(library.lib_root())
+    return have is not None and have >= nl
+
+def space_text(prev):
+    if not isinstance((prev or {}).get("need_staging"), int): return (prev or {}).get("reason") or "needs more room"
+    return (f"needs {prev['need_staging'] / 2**30:.0f} GB free for staging and "
+            f"{prev['need_library'] / 2**30:.0f} GB in the {library.lib_word().lower()}")
+
 FILMS_LEFT = "films-left"     # a disc with several films taken out before they were all ripped
 
 def settle_left_drive(in_drive):
@@ -571,6 +624,8 @@ def waiting_on_user(prev):
     if r == "deferred-recovery": return not config.overnight_now()
     if r == upgrade.QUESTION: return not prev.get("decision")
     if r == "films-next": return False        # a disc with several films: the next one is named and ready
+    if r == "no-space": return enough_space(prev) is False    # read again once there's room (an older record,
+                                                                 # without what it needs: once, to find out)
     return True
 
 def needs_recovery_reminder(fp, name):

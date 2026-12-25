@@ -190,7 +190,9 @@ def handle_tv(d, disc, fp, eps, done, label_text, tlist_all=None, resume=None):
     staging = config.path("general", "staging_dir"); os.makedirs(staging, exist_ok=True)
     if library.free_bytes(staging) < total + int(config.c("general", "staging_reserve_gb", "15")) * 2**30 \
             or library.free_bytes(library.lib_root()) < total * 1.05:
-        notify.notify("Disc not ripped", f"{show or d['disc']}: not enough disk space."); return done("no-space")
+        from .run import no_space
+        return no_space(show or d["disc"], total + int(config.c("general", "staging_reserve_gb", "15")) * 2**30,
+                        total * 1.05, done, {"kind": "tv"})
 
     counters = load_counters(); key = f"{detect.norm(show)}|S{season:02d}" if sure else ""
     dset = detect.disc_set(d["disc"]) if sure else None
