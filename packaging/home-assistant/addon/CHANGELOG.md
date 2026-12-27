@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A disc with several films is ejected once every film is ripped, already in the library or marked not to rip.
+  Before, a disc whose last film's copy found a file already in place stayed in the drive. A disc waiting for its
+  films' names that's taken out and put back is continued, also when that happens between two polls (it was left
+  alone as "handled already").
 - Two films on a DVD with the same segment numbers (each title set counts its own) were taken for one film, and
   only the longer was ripped. On a DVD they're now told apart by length, and asked about like any double feature.
   Blu-rays are unchanged, so decoy playlists that use the same clips aren't taken for films.

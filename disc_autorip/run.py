@@ -117,8 +117,11 @@ def _run_locked():
         config.log(f"disc {d['disc']!r}: on to its next film")
     elif prev_result == upgrade.EXPIRED and not drive.still_in_tray(fp):
         config.log(f"disc {d['disc']!r} is back; its upgrade question wasn't answered before it was taken out")
-    elif (prev or {}).get("titles_left") and prev_result not in WAITING_RESULTS and not drive.still_in_tray(fp):
-        # A disc with more than one film, put back in: the films not ripped last time are offered again.
+    elif ((prev or {}).get("titles_left") and (prev_result not in WAITING_RESULTS or prev_result == "needs-films")
+          and not drive.still_in_tray(fp)):
+        # A disc with more than one film, put back in: the films not ripped last time are offered again, or ripped
+        # if they've been named since. Also when it was waiting for their names and was put back between two polls
+        # (before, it was then left alone as "handled already", neither ripped nor ejected).
         config.log(f"disc {d['disc']!r} is back; title(s) {prev['titles_left']} weren't ripped last time")
     elif prev_result in RETRY_WHEN_BACK and not drive.still_in_tray(fp):
         # Nothing was ripped (not enough space, the library offline): put back in, it's tried again.
@@ -603,6 +606,13 @@ def films_step(d, disc, fp, films, po, prev, done):
         if result in FILM_DONE and more:
             # This film is filed: the disc stays in, and the next pass rips the next named film or asks.
             return record(result, False, dict(ex, _state_result="films-next", name=disc_name, film_result=result))
+        if result in FILM_DONE and result != "dry-run":
+            # The last film is filed: every film on the disc is ripped or was in the library already (or you said
+            # not to rip it). Ejected whatever way this last film ended.
+            config.log(f"disc {d['disc']!r}: all {len(films)} films done (title(s) {', '.join(map(str, sorted(r)))} "
+                       f"ripped or in the library" + (f", {', '.join(map(str, sorted(skipped)))} not to rip" if skipped else "")
+                       + "); ejecting")
+            eject_it = True
         return record(result, eject_it, ex)
     return ("film", nxt, {"kind": "movie", "name": chosen[tid], "title": tid, "editions": None, "film_of": ids},
             done_film)
