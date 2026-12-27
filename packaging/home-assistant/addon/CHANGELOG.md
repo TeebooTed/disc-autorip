@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Two films on a DVD with the same segment numbers (each title set counts its own) were taken for one film, and
+  only the longer was ripped. On a DVD they're now told apart by length, and asked about like any double feature.
+  Blu-rays are unchanged, so decoy playlists that use the same clips aren't taken for films.
+- On a double or triple feature with decoy playlists, each film's in-order playlist is ripped. Before, the longest
+  look-alike was, which could be a scrambled decoy.
+- A `FILMS:` line saved for a disc's label is always followed, and every title it names is ripped, also one the
+  layout didn't count as a film (a much shorter one). Before, when the disc's layout didn't show two films,
+  the disc was ripped as one film with no name (`Movies/.mkv`).
+- Volume and disc numbers in short form (`V3-D1`) count: `PERRY-MASON-MOVIE-V3-D1` is no longer held as a possible
+  copy of `…-V2-D1`. Names that share a long beginning and then differ ("The Case of the Glass Coffin" / "The Case
+  of the Fatal Fashion") aren't near matches, and a `FILMS:` line saved for a disc's label, like a name saved for
+  the disc itself, isn't held by a near match.
 - A disc stopped for disk space is ripped once there's room, while it's still in the drive, or when it's put back
   in. Before, it was skipped for good, even after space was freed and the disc put back. The notification says
   how much space the staging folder and the library have and need. A disc stopped because the library was offline

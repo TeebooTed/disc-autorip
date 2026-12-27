@@ -212,12 +212,33 @@ def _run_locked():
     if o and detect.parse_override(o)["kind"] == "skip":
         config.log("override SKIP"); return done("skip-override", eject_it=True)
     po = detect.parse_override(o) if o else None
-    films = detect.distinct_features(tlist) if kind == "movie" else []
-    if len(films) >= 2:
+    films = detect.distinct_features(tlist, disc.get(1, "")) if kind == "movie" else []
+    if po and po["kind"] == "films" and len(films) >= 2:
+        # Titles named in the FILMS: line are ripped even when the layout didn't count them (a short film, or one
+        # sharing a clip with another): you said they're films.
+        seen = {t["id"] for t in films}
+        extra = [t for t in tlist if t["id"] in po["films"] and t["id"] not in seen]
+        if extra:
+            config.log("FILMS: also ripping title(s) " + ", ".join(str(t["id"]) for t in extra) + ", named for this disc")
+            films = sorted(films + extra, key=lambda t: t["id"])
+    elif po and po["kind"] == "films":
+        # You said which titles are films: take them as they are, also when their segment maps can't tell them
+        # apart. Before, such a disc fell through to the one-movie path with no name (2026-12-26: "/Movies/.mkv").
+        named = sorted((t for t in tlist if t["id"] in po["films"]), key=lambda t: t["id"])
+        if named:
+            config.log("FILMS: saved for this disc; ripping titles " + ", ".join(str(t["id"]) for t in named)
+                       + (" (the disc's layout didn't show them as different films)" if not films else ""))
+            films = named
+        else:
+            notify.notify("Disc needs a name", f"'{d['disc']}': the films saved for it are titles "
+                          f"{', '.join(map(str, sorted(po['films'])))}, which this disc doesn't have. Name it again on "
+                          f"{where_to_answer()}. The disc stays in the drive.", actions=["name"])
+            return done("no-name", extra={"reason": "the saved films' titles aren't on this disc"})
+    if len(films) >= 2 or (films and po and po["kind"] == "films"):
         r = films_step(d, disc, fp, films, po, prev, done)
         if r[0] == "return": return r[1]
         _, main, po, done = r
-    names = [po["name"]] if po else detect.candidate_names(disc, d["disc"])
+    names = [po["name"]] if po and po["name"] else detect.candidate_names(disc, d["disc"])
     if not names:
         notify.notify("Disc needs a name", f"Couldn't read a title from '{d['disc']}'. Name it on {where_to_answer()}. "
                       "The disc stays in the drive.", actions=["name"])
@@ -259,11 +280,15 @@ def _run_locked():
     if m: year, name = int(m.group(1)), name[:m.start()].strip()
     status, info_ = detect.check_library(name, lib, year)
     config.log(f"library check '{name}' ({year}): {status} {info_ or ''}")
-    # A name saved for this exact disc (fp:...) is the user saying which film it is. A near match to a
-    # different library film ("Cinderella (2015)" / "Cinderella Signature Collection", "Trolls (2016)" /
-    # "Trolls Holiday (2017)") then doesn't stop it. An exact match ("present") still does, and a file already
-    # at the destination is never overwritten (the copy reports "exists").
-    if status == "ambiguous" and fp and detect.load_overrides().get("fp:" + fp.lower()):
+    # A name saved for this exact disc (fp:...) is the user saying which film it is, and so is a FILMS: line saved
+    # for its label, which names each title by number. A near match to a different library film ("Cinderella (2015)"
+    # / "Cinderella Signature Collection", "Trolls (2016)" / "Trolls Holiday (2017)") then doesn't stop it. A plain
+    # name saved for a label still does: other discs may share the label. An exact match ("present") always does,
+    # and a file already at the destination is never overwritten (the copy reports "exists").
+    ov = detect.load_overrides()
+    named = (fp and ov.get("fp:" + fp.lower())) or (po and po.get("film_of") and
+                                                    detect.find_override(ov, fp, d["disc"], disc.get(2, ""), sets=False))
+    if status == "ambiguous" and named:
         config.log(f"'{name}' was named for this disc; treating the near match {info_ or ''} as a different film")
         status, info_ = "absent", None
     if up:
