@@ -271,10 +271,15 @@ function renderNow() {
     $("#now-pct").textContent = pct === null ? "–" : `${pct.toFixed(1)}%`;
     $("#now-eta").textContent = dur(p.eta_sec); $("#now-elapsed").textContent = dur(p.elapsed);
   } else {
-    const k = statusKey(), w = waitingDiscs();
+    const k = statusKey(), w = waitingDiscs(), ns = S.next_step || {};
+    if (!w.length && ns.state === "next") {          // answered: nothing more is needed, the rip starts shortly
+      $("#now-idle").textContent = "Nothing needed from you";
+      $("#now-idle-sub").textContent = ns.text.replace(/^Nothing needed from you\.\s*/, "");
+      return;
+    }
     $("#now-idle").textContent = w.length ? "A disc is waiting for you" :
       { off: "Ripping is off", practice: "Ready (practice mode)", idle: S.drive === "disc" ? "Disc in the drive" : "Ready for a disc" }[k];
-    $("#now-idle-sub").textContent = w.length ? "Answer below and it's ripped straight away." :
+    $("#now-idle-sub").textContent = w.length ? `${ns.short || "A disc needs an answer."} Answer below and it's ripped straight away.` :
       { off: "Turn on Rip discs automatically to rip discs as they go in.",
         practice: "Discs are read and every step is planned and logged, but nothing is ripped or copied.",
         idle: S.drive === "disc" ? "It has been dealt with. Eject it, or put in the next one." : "Put a disc in: it's checked against your library and ripped." }[k];
@@ -289,7 +294,7 @@ function waitingDiscs() {
 async function answer(d, body) {
   try {
     const r = await api("/api/answer-disc", { fp: d.fp, ...body });
-    S.discs = r.discs; renderAll(); toast(r.message);
+    S.discs = r.discs; if (r.next_step) S.next_step = r.next_step; renderAll(); toast(r.message);
   } catch (e) { toast(e.message, "bad"); }
 }
 function renderWaiting() {
@@ -440,7 +445,7 @@ async function refresh() {
   try {
     const r = await api("/api/status");
     Object.assign(S, { busy: r.busy, progress: r.progress, drive: r.drive, discs: r.discs, needs: r.needs,
-                       questions: r.questions, kept: r.kept });
+                       questions: r.questions, kept: r.kept, next_step: r.next_step });
     if (r.mode) S.values["recovery.mode"] = r.mode;
     renderAll();
     const key = JSON.stringify((r.discs || []).map(d => [d.fp, d.result, d.when]));

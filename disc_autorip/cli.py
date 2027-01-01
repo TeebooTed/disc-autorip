@@ -182,7 +182,7 @@ def main():
                     print(f"  title {e['id']} -> {library.nas_review_dir()}/{lbl}/{lbl} - part {i+1:02d} (title {e['id']}).mkv")
         else:
             print("classify:", (kind, main if kind != "movie" else {k: main[k] for k in ("id", "secs", "bytes")}))
-            films = detect.distinct_features(tl) if kind == "movie" else []
+            films = detect.distinct_features(tl, disc.get(1, "")) if kind == "movie" else []
             if len(films) >= 2:
                 print("different films (each ripped and filed on its own):",
                       [(t["id"], t["secs"] // 60, t["chapters"]) for t in films])

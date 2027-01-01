@@ -318,7 +318,9 @@ class Waiting(Base):
         with mock.patch.object(self.S, "drive_status", lambda: "disc"):
             b, c = self.bridge(); b.publish_state(force=True)
         s = c.last("disc_autorip/test_node/state")
-        self.assertEqual(s["waiting"], "Which title is the movie? Cars (3 titles look like the movie)")
+        self.assertEqual(s["waiting"], "Which title is the movie? Cars: 3 titles look like the movie. Pick the movie's "
+                                       "title in Movie title (the one that plays in order is usually right).")
+        self.assertEqual((s["status"], s["next_step"]), ("waiting", s["waiting"]))
         self.assertEqual((s["title_pick"], s["name_guess"]), ("none", "Cars"))
         w = c.last("disc_autorip/test_node/attributes/waiting")
         self.assertTrue(w["in_drive"]); self.assertEqual(w["id"], self.ha.qid(CARS))
@@ -361,7 +363,7 @@ class Waiting(Base):
     def test_a_name_for_a_disc_without_one(self):
         self.state({"DVD_VIDEO|": {"result": "no-name", "when": "2026-12-18T23:30:00", "reason": "no title on the disc"}})
         b, c = self.bridge(); b.publish_state(force=True)
-        self.assertEqual(c.last("disc_autorip/test_node/state")["waiting"], "Needs a name DVD_VIDEO (no title on the disc)")
+        self.assertEqual(c.last("disc_autorip/test_node/state")["waiting"], "Needs a name DVD_VIDEO (no title on the disc): type the film's name (and year, like Cars (2006)) in Disc name.")
         self.assertEqual(c.last("homeassistant/select/test_node/movie_title/config")["options"], ["none"])
         b.on_message("disc_autorip/test_node/set/name", b"The Iron Giant (1999)")
         self.assertEqual(self.overrides(), {"fp:DVD_VIDEO|": "The Iron Giant (1999)"})
@@ -383,13 +385,20 @@ class Waiting(Base):
         """Pick a film in Movie title, type its name in Disc name: saved for that title, and the disc goes on."""
         self.needs_films(); b, c = self.bridge(); b.publish_state(force=True)
         s = c.last("disc_autorip/test_node/state")
-        self.assertEqual(s["waiting"], "Which films are on this disc? The Emperor's New Groove / Kronk's New Groove "
-                                       "(2 different films on this disc)")
+        self.assertEqual(s["waiting"], "Which films are on this disc? The Emperor's New Groove / Kronk's New Groove: 2 "
+                                       "films to name: title 0 (1h 18m), title 1 (1h 15m). Pick one in Movie title, then "
+                                       "type its name (and year) in Disc name. Or pick Don't rip title N.")
         opts = c.last("homeassistant/select/test_node/movie_title/config")["options"]
         self.assertEqual(opts[3:], ["Don't rip title 0", "Don't rip title 1"])
-        self.assertIn("Pick a film in Movie title", c.last("disc_autorip/test_node/attributes/waiting")["how"])
+        self.assertTrue(opts[2].startswith("Name title 1: 1h 15m"))
+        self.assertIn("Pick one in Movie title", c.last("disc_autorip/test_node/attributes/waiting")["how"])
         b.on_message("disc_autorip/test_node/set/title", opts[2].encode())          # title 1
         self.assertEqual(c.last("disc_autorip/test_node/event/notification")["title"], "Name this film")
+        self.assertEqual(read_json(self.i.state)[self.GROOVE]["film_pick"], 1)     # kept with the disc
+        b.publish_state(force=True)
+        self.assertIn("Title 1 (1h 15m) picked. Now type its name (and year) in Disc name.",
+                      c.last("disc_autorip/test_node/state")["waiting"])
+        b, c = self.bridge()                                                    # the bridge restarted: still picked
         b.on_message("disc_autorip/test_node/set/name", b"Kronk's New Groove (2005)")
         self.assertEqual(self.overrides(), {"fp:" + self.GROOVE: "FILMS: 1=Kronk's New Groove (2005)"})
         self.assertEqual(read_json(self.i.state)[self.GROOVE]["result"], "films-next")

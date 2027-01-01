@@ -425,7 +425,10 @@ def recent_discs(limit=14, drive=None):
                     "guess": v.get("name") if isinstance(v.get("name"), str) and v.get("name") else
                              (name_from_fp(fp) if v.get("result") in WAITING else ""),
                     "reason": v.get("reason", "") if isinstance(v.get("reason"), str) else "",
-                    "matches": [m for m in v.get("matches", []) if isinstance(m, str)][:8]})
+                    "matches": [m for m in v.get("matches", []) if isinstance(m, str)][:8],
+                    "film_pick": v.get("film_pick") if isinstance(v.get("film_pick"), int) else None,
+                    "titles_skipped": [i for i in v.get("titles_skipped") or [] if isinstance(i, int)],
+                    "titles_ripped": [i for i in v.get("titles_ripped") or [] if isinstance(i, int)]})
     out.sort(key=lambda x: x["when"], reverse=True)
     return out[:limit]
 
@@ -447,16 +450,127 @@ def waiting_disc(drive=None):
     if (drive or drive_status()) == "disc": return None
     return ds[0] if ds and ds[0]["result"] in WAITING else None
 
+def _len_of(c):
+    return f"title {c.get('id')} ({c.get('length')})" if c.get("length") else f"title {c.get('id')}"
+
+def step_text(w):
+    """What a waiting disc needs from you, and where to give it: the question, the disc, then the next step ("Which
+    films are on this disc? Cars: 1 film left, title 1 (1h 25m). Pick it in Movie title..."), for Home Assistant's
+    Waiting for you and Next step sensors, the settings screen and the menu bar. It changes with each answer."""
+    r, cands = w.get("result"), w.get("candidates") or []
+    q = "Name this film:" if r == "needs-films" and len(cands) == 1 else question_for(w)
+    return f"{q} {_step(w)}"
+
+def _step(w):
+    name = w.get("guess") or w.get("name") or w.get("label") or "The disc"
+    r = w.get("result")
+    cands = w.get("candidates") or []
+    if r == "needs-films":
+        done = [f"Title {', '.join(map(str, w['titles_ripped']))} ripped." if w.get("titles_ripped") else "",
+                f"Title {', '.join(map(str, w['titles_skipped']))} left out." if w.get("titles_skipped") else ""]
+        pre = " ".join(x for x in done if x)
+        pre = pre + " " if pre else ""
+        pick = next((c for c in cands if c.get("id") == w.get("film_pick")), None)
+        if pick:
+            return f"{name}: {pre}{_len_of(pick).capitalize()} picked. Now type its name (and year) in Disc name."
+        if len(cands) == 1:
+            return (f"{name}: {pre}1 film left, {_len_of(cands[0])}. Pick it in Movie title to rip it as "
+                    f"“{detect.plain_title(name)}”, or type its name (and year) in Disc name.")
+        return (f"{name}: {pre}{len(cands)} films to name: " + ", ".join(_len_of(c) for c in cands)
+                + ". Pick one in Movie title, then type its name (and year) in Disc name. Or pick Don't rip title N.")
+    if r == "needs-title":
+        return (f"{name}: {len(cands)} titles look like the movie. Pick the movie's title in Movie title (the one "
+                "that plays in order is usually right).")
+    if r == "ambiguous":
+        lib = ", ".join(w.get("matches") or []) or "a film"
+        return (f"{name}: looks like {lib} in your library. If it's a different film, type its full name (and year) "
+                "in Disc name. If it's the same film, eject it.")
+    if w.get("kind") == "tv":
+        return f"{name}: name the show, season and first episode on the settings screen."
+    if r == "unknown":
+        return f"{name}: couldn't check the library ({w.get('reason') or 'offline'}). Check the library folder, then put the disc back in."
+    why = f" ({w['reason']})" if w.get("reason") else ""
+    return f"{name}{why}: type the film's name (and year, like Cars (2006)) in Disc name."
+
+def next_step(drive=None):
+    """{"state": waiting | ripping | next | idle | off, "text": ..., "fp": ...}: what autorip needs from you now,
+    or that it needs nothing. An upgrade question comes first, then a waiting disc, then a rip under way."""
+    cfg = read_cfg()
+    q = [x for x in upgrade_lists()[0] if not x.get("decision")]
+    if q:
+        return {"state": "waiting", "fp": q[0]["fp"], "short": f"Upgrade {q[0]['name']}?",
+                "text": f"{q[0]['name']}: a better copy is in the drive. Press Upgrade to replace the library copy, "
+                        "or Keep library copy."}
+    w = waiting_disc(drive)
+    if w:
+        # text names Home Assistant's controls; short doesn't, for the menu bar and the settings pages, which
+        # have their own.
+        q1 = "Name this film:" if w["result"] == "needs-films" and len(w.get("candidates") or []) == 1 else question_for(w)
+        return {"state": "waiting", "fp": w["fp"], "text": step_text(w),
+                "short": f"{q1} {w.get('guess') or w.get('name') or w.get('label')}"}
+    pr = read_progress()
+    if pr is not None:
+        what = pr.get("disc_name") or pr.get("disc") or "a disc"
+        pct = f", {pr['pct']:.0f}%" if isinstance(pr.get("pct"), (int, float)) else ""
+        left = f", about {round(pr['eta_sec'] / 60)} min left" if isinstance(pr.get("eta_sec"), (int, float)) and pr["eta_sec"] > 0 else ""
+        return {"state": "ripping", "fp": "", "text": f"Nothing needed from you. {pr.get('stage') or 'Ripping'}: {what}{pct}{left}.", "short": ""}
+    if cfg.get("general.enabled") != "true":
+        return {"state": "off", "fp": "", "text": "autorip is turned off. Turn it on to rip discs.", "short": ""}
+    tray = disc_in_tray() if (drive or drive_status()) == "disc" else ""
+    e = next((d for d in recent_discs(limit=50, drive=drive) if d["fp"] == tray), None) if tray else None
+    if e and e["result"] == "films-next":
+        return {"state": "next", "fp": e["fp"], "text": f"Nothing needed from you. {e.get('guess') or e['label']}: "
+                                                          "its next film is ripped within a minute.", "short": ""}
+    return {"state": "idle", "fp": "", "text": "Nothing needed from you.", "short": ""}
+
+def write_next_step(drive=None):
+    """state/next-step.json, for the menu-bar app, which reads files instead of asking this program."""
+    try:
+        ns = dict(next_step(drive), updated=round(time.time()))
+        A.save_json_atomic(os.path.join(DATA, "state", "next-step.json"), ns)
+        return ns
+    except Exception:
+        return None
+
 def films_value(films):
     """The saved name of a disc with several films: 'FILMS: 0=Name (Year) | 1=Name (Year)'."""
     return "FILMS: " + " | ".join(f"{k}={v}" for k, v in sorted(films.items()))
 
+def pick_film(fp, title_number):
+    """A disc with several films: which film the next name is for (Movie title in Home Assistant). Kept with the
+    disc in processed.json, so it lasts until the name comes, whatever restarts in between. With only one film
+    left to name, picking it is the answer: it's ripped under the disc's own name (its year looked up as for any
+    film). Returns (ok, message, ripping)."""
+    try: st = A.read_state_file(state_file())
+    except A.StateCorrupt: return False, "The disc history can't be read.", False
+    e = st.get(fp)
+    if e is None: return False, "That disc isn't in the history.", False
+    if e.get("result") != "needs-films": return False, "That disc isn't waiting for its films' names.", False
+    cands = [c for c in e.get("candidates") or [] if isinstance(c, dict)]
+    ids = [c.get("id") for c in cands]
+    tn = int(title_number)
+    if tn not in ids: return False, f"Title {tn} isn't one of the films still to name ({', '.join(map(str, ids))}).", False
+    if len(ids) == 1:
+        name = detect.plain_title(e.get("name") or name_from_fp(fp))
+        ok, msg = answer_films(fp, e, tn, name, False)
+        return ok, msg, ok
+    sp = state_file()
+    with A.state_lock(sp):
+        st = A.read_state_file(sp)
+        if fp in st:
+            st[fp]["film_pick"] = tn; A.save_json_atomic(sp, st)
+    write_next_step()
+    c = cands[ids.index(tn)]
+    return True, f"Title {tn} ({c.get('length') or ''}) picked. Now type its name (and year) in Disc name.", False
+
 def answer_films(fp, e, title_number, name, skip):
     """A disc with several films: name one of them (saved with the others' names for this exact disc) or say not
-    to rip it; the disc is then read again and that film ripped (or the next one asked about)."""
+    to rip it; the disc is then read again and that film ripped (or the next one asked about). With no title
+    number, the name is for the film picked (pick_film), or the only one left."""
     ids = [c.get("id") for c in e.get("candidates") or [] if isinstance(c, dict)]
+    if title_number is None and e.get("film_pick") in ids and not skip: title_number = e["film_pick"]
     if title_number is None:
-        if len(ids) != 1: return False, "Say which title (" + ", ".join(map(str, ids)) + ") the name is for."
+        if len(ids) != 1: return False, "Pick which title (" + ", ".join(map(str, ids)) + ") the name is for first."
         title_number = ids[0]
     tn = int(title_number)
     if tn not in ids: return False, f"Title {tn} isn't one of the films still to name ({', '.join(map(str, ids))})."
@@ -480,6 +594,7 @@ def answer_films(fp, e, title_number, name, skip):
         cur_e = st.get(fp)
         if cur_e is None: return False, "That disc isn't in the history."
         cur_e["result"] = "films-next"
+        cur_e.pop("film_pick", None)
         if skip: cur_e["titles_skipped"] = sorted(set(cur_e.get("titles_skipped") or []) | {tn})
         A.save_json_atomic(sp, st)
     kick_job()
@@ -822,7 +937,7 @@ def state_payload():
     agent_cfg = read_cfg()
     return {"values": agent_cfg, "schema": SCHEMA, "checks": checks(), "busy": busy(), "log": tail_log(),
             "progress": read_progress(), "drive": drive_status(), "needs": needs_recovery_discs(),
-            "questions": upgrade_lists()[0], "kept": upgrade_lists()[1], "discs": recent_discs(), "overrides": read_overrides(), "counters": counters(), "here": HERE, "data": DATA,
+            "questions": upgrade_lists()[0], "kept": upgrade_lists()[1], "discs": recent_discs(), "next_step": next_step(), "overrides": read_overrides(), "counters": counters(), "here": HERE, "data": DATA,
             "home": DATA, "config_exists": os.path.exists(CONFIG), "platform": host.PLATFORM,
             "remote": REMOTE["on"], "container": host.CONTAINER}
 
@@ -947,7 +1062,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._send(200, {"busy": busy(), "log": tail_log(), "discs": recent_discs(),
                                     "progress": read_progress(), "drive": drive_status(),
                                     "needs": needs_recovery_discs(), "mode": read_cfg()["recovery.mode"],
-                                    "questions": upgrade_lists()[0], "kept": upgrade_lists()[1]})
+                                    "questions": upgrade_lists()[0], "kept": upgrade_lists()[1],
+                                    "next_step": next_step()})
         m = re.match(r"^/api/download/(disc-autorip-diagnostics-\d{8}-\d{6}\.zip)$", u.path)
         if m:
             p = os.path.join(os.path.dirname(log_file()), m.group(1))
@@ -1178,8 +1294,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             nm = body.get("name")
             ok, msg = answer_disc(str(body.get("fp") or ""), title_number=int(tn) if tn is not None else None,
                                   name=str(nm) if nm is not None else None, skip=bool(body.get("skip")))
+            if ok: write_next_step()
             return self._send(200 if ok else 422, {"ok": ok, "message": msg, "error": "" if ok else msg,
-                                                   "discs": recent_discs(), "overrides": read_overrides()})
+                                                   "discs": recent_discs(), "overrides": read_overrides(),
+                                                   "next_step": next_step()})
         if path == "/api/requeue":
             ok = requeue(str(body.get("fp") or ""), bool(body.get("cleanup")), forget=bool(body.get("forget")))
             return self._send(200 if ok else 404, {"ok": ok, "discs": recent_discs()})

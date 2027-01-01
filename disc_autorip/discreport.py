@@ -103,7 +103,7 @@ def replay(r):
             config.CFG.set(s, k, str(val))
         tlist = tlist_of(r)
         kind, main = detect.classify(tlist, r.get("label_says_tv") or False, force_movie=r.get("force_movie", False))
-        films = detect.distinct_features(tlist) if kind == "movie" else []
+        films = detect.distinct_features(tlist, r.get("disc_type") or "") if kind == "movie" else []
         if len(films) >= 2: return "films", [t["id"] for t in films]      # a double feature: each film on its own
     finally:
         for (s, k), v in saved.items():

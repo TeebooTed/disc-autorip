@@ -16,7 +16,7 @@ library entry and its artwork keep working. The old file is moved first to <revi
 library scan skips, and is never deleted by autorip: you delete it from the settings screen once the new copy
 plays. If the copy fails, the old file is moved back.
 """
-import datetime, json, os, subprocess
+import datetime, json, os, re, subprocess
 from . import config, detect, host, library
 
 QUESTION = "upgrade-question"
@@ -72,9 +72,14 @@ def probe(path):
         return None
     try:
         r = subprocess.run([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries",
-                            "stream=width,height,codec_name", "-of", "json", path],
+                            "stream=width,height,codec_name:format=duration:format_tags=title", "-of", "json", path],
                            capture_output=True, text=True, timeout=120)
-        st = (json.loads(r.stdout or "{}").get("streams") or [{}])[0]
+        j = json.loads(r.stdout or "{}")
+        st = (j.get("streams") or [{}])[0]
+        fmt = j.get("format") or {}
+        try: secs = float(fmt.get("duration") or 0)
+        except ValueError: secs = 0.0
+        tag = str(((fmt.get("tags") or {}).get("title")) or "").strip()
         w, h = int(st.get("width") or 0), int(st.get("height") or 0)
         size = os.path.getsize(path)
     except (OSError, ValueError, subprocess.TimeoutExpired) as e:
@@ -82,7 +87,8 @@ def probe(path):
         return None
     if not w or not h:
         config.log(f"upgrade check: ffprobe found no video size in {path}"); return None
-    return {"w": w, "h": h, "codec": st.get("codec_name") or "", "size": size, "rank": rank(w, h)}
+    return {"w": w, "h": h, "codec": st.get("codec_name") or "", "size": size, "rank": rank(w, h),
+            "secs": secs, "title_tag": tag}
 
 def _videos_in(folder):
     """The main video file(s) in a title folder: those at least half the size of the biggest (not extras)."""
@@ -98,17 +104,51 @@ def _videos_in(folder):
     big = max(s for s, _ in vids)
     return sorted(p for s, p in vids if s >= big / 2)
 
+def generic_file(stem):
+    """A file name that says nothing about the film: "title_t00", "B1_t00", "movie", "VIDEO_TS"."""
+    return bool(detect.GENERIC.match(stem) or re.match(r"^([a-z]\d_)?(title_?)?t?\d{1,3}$", stem, re.I)
+                or len(detect.lib_norm(stem)) < 3)
+
+def fits(name, folder, stem):
+    """A video file in a matched folder is this film's copy: its name is this film's (or nearly), or the folder's,
+    or says nothing. Not when it names another film: "Lord of The Rings/The Fellowship of the Ring (2001).mp4"
+    isn't The Two Towers (2026-12-31: replaced by it, because the folder's name matched)."""
+    if generic_file(stem): return True
+    if detect.sequel_conflict(name, stem): return False           # "Toy Story (1995)" isn't Toy Story 2
+    n, s = detect.norm(name), detect.lib_norm(stem)
+    return (detect.same_title(name, stem) or detect.near_name(n, s)
+            or (folder and (detect.same_title(folder, stem) or detect.near_name(detect.lib_norm(folder), s))))
+
 def library_files(name, matched, lib_dir):
     """The library file(s) behind a library check's match: the matched names (a file name or a title folder)
-    plus anything that is exactly the same title as name."""
+    plus anything that is exactly the same title as name. In a matched folder, only files that fit this film
+    (fits): a series folder holding another film of the series gives none."""
     want = set(matched if isinstance(matched, list) else [matched] if matched else [])
-    files = set()
+    files, other = set(), []
     for disp, rel in detect.library_index(lib_dir) or []:
         if disp not in want and not detect.same_title(name, disp): continue
         p = os.path.join(lib_dir, rel)
-        if rel.endswith(os.sep): files.update(_videos_in(p))
-        else: files.add(os.path.normpath(p))
+        if rel.endswith(os.sep):
+            for f in _videos_in(p):
+                stem = os.path.splitext(os.path.basename(f))[0]
+                if fits(name, disp, stem): files.add(f)
+                else: other.append(f)
+        elif fits(name, "", disp): files.add(os.path.normpath(p))
+        else: other.append(os.path.normpath(p))
+    if other: config.log(f"upgrade check: {', '.join(other[:4])} name(s) another film than {name!r}; not its copy")
     return sorted(files)
+
+def mismatch(name, files0, lib, main):
+    """Why the library file isn't this disc's film, or "": its title tag names another film, or its length is far
+    from the disc's main title (more than 10 minutes and 10%)."""
+    tag = lib.get("title_tag") or ""
+    stem = os.path.splitext(os.path.basename(files0))[0]
+    if tag and not generic_file(tag) and not fits(name, stem, tag):
+        return f"its title tag is “{tag}”"
+    secs, want = lib.get("secs") or 0, main.get("secs") or 0
+    if secs and want and abs(secs - want) > max(600, 0.1 * want):
+        return f"it's {round(secs / 60)} min long and the disc's film {round(want / 60)} min"
+    return ""
 
 def gb(n):
     return f"{n / 1e9:.1f} GB"
@@ -129,6 +169,10 @@ def question(name, status, matched, lib_dir, disc, main):
     dq = disc_quality(disc, main)
     if not lib or not dq["rank"]:
         config.log("upgrade check: quality unknown " + ("(disc)" if lib else "(library copy)") + "; not asking"); return None
+    why = mismatch(name, files[0], lib, main)
+    if why:
+        config.log(f"upgrade check: {files[0]} doesn't look like {name!r} ({why}); not offering to replace it")
+        return None
     config.log(f"upgrade check: library {files[0]} is {lib['w']}x{lib['h']} {lib['codec']} ({gb(lib['size'])}); "
                f"disc is {dq['format'] or '?'} {dq['w']}x{dq['h']} {dq['codec']}")
     if dq["rank"] <= lib["rank"]: return None

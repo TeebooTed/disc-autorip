@@ -181,12 +181,29 @@ def episode_cluster(tlist):
     best = max(groups, key=lambda g: (len(g), sum(x["bytes"] for x in g)))
     return sorted(best, key=lambda x: x["id"])
 
-def disjoint(a, b):
+def is_dvd(disc_type, tlist):
+    """A DVD: MakeMKV's disc type says so, or, when it says nothing, every feature-length title is DVD-sized
+    (576 lines or fewer). Unsure means no: DVD-only rules then don't apply."""
+    t = (disc_type or "").lower()
+    if "dvd" in t: return True
+    if t: return False
+    minlen = int(config.c("general", "min_length_sec", "2700"))
+    hs = [(x.get("video") or {}).get("h") for x in tlist if x["secs"] >= minlen]
+    return bool(hs) and all(h and h <= 576 for h in hs)
+
+def disjoint(a, b, dvd=False):
     """True when titles a and b are different content, by their segment maps: no segment in common, or only a
     small shared piece (a studio logo or warning clip, at most a fifth of the shorter list). False when either
     has no segment map, since then it can't be told."""
     sa, sb = a.get("segments") or frozenset(), b.get("segments") or frozenset()
     if not sa or not sb: return False
+    if dvd and a.get("seg_order") and a.get("seg_order") == b.get("seg_order") and abs(a["secs"] - b["secs"]) > 5:
+        # The same map, yet not the same content. On a DVD the numbers are cells, counted again from 1 in each
+        # title set, so two films can both be "1-9" (Perry Mason double-feature DVDs, 2026-12-26). The same
+        # cells in the same order play for the same time, whatever audio tracks come with them. Never on a
+        # Blu-ray: there the numbers are clips shared by the whole disc, and a decoy playlist can use the same
+        # clips in the same order, cut a few seconds differently.
+        return True
     shared = len(sa & sb)
     return shared == 0 or shared / min(len(sa), len(sb)) <= 0.2 or (shared == 1 and min(len(sa), len(sb)) >= 2)
 
@@ -196,7 +213,7 @@ def made_of_others(t, pool):
     parts = [u for u in pool if u is not t and u.get("segments") and u["segments"] < (t.get("segments") or frozenset())]
     return len(parts) >= 2 and sum(u["secs"] for u in parts) >= 0.8 * t["secs"]
 
-def distinct_features(tlist):
+def distinct_features(tlist, disc_type=""):
     """Two or more different films on one disc (a double feature, a 2-movie collection): feature-length titles
     whose segments don't overlap, each at least 60% as long as the longest of them. Versions of one film
     (language title cards, editions, decoy playlists) share their segments, so they never count twice; a title
@@ -205,11 +222,18 @@ def distinct_features(tlist):
     minlen = int(config.c("general", "min_length_sec", "2700"))
     feats = [t for t in tlist if t["secs"] >= minlen and t.get("segments")]
     feats = [t for t in feats if not made_of_others(t, feats)]
+    dvd = is_dvd(disc_type, tlist)
     out = []
     for t in sorted(feats, key=lambda x: (x["secs"], x["bytes"]), reverse=True):
         if out and t["secs"] < 0.6 * out[0]["secs"]: break
-        if all(disjoint(t, u) for u in out): out.append(t)
-    return sorted(out, key=lambda x: x["id"]) if len(out) >= 2 else []
+        if all(disjoint(t, u, dvd) for u in out): out.append(t)
+    if len(out) < 2: return []
+    # Each film's own decoys: of its look-alikes (sharing its segments, within 2% of its length), the one whose
+    # segments play in order. Picking the longest could take a scrambled playlist.
+    def best(t):
+        alike = [u for u in feats if u is t or (not disjoint(t, u, dvd) and abs(u["secs"] - t["secs"]) <= 0.02 * t["secs"])]
+        return min(alike, key=lambda u: (order_score(u), u is not t, u["id"]))
+    return sorted((best(t) for t in out), key=lambda x: x["id"])
 
 def distinct_episodes(tlist):
     """Episodes told apart by their segment maps when their lengths vary too much for episode_cluster (45 to 60
@@ -511,15 +535,16 @@ def disc_set(label):
     if GENERIC.match(key.replace("#", "")) or len(key.replace("#", "").strip("_ .-")) < 3: return None
     return key, int(m.group(2))
 
-def find_override(ov, fp, label, disc_name):
+def find_override(ov, fp, label, disc_name, sets=True):
     """A disc's saved name: an entry for this exact disc ("fp:<fingerprint>") wins, then its label, then its name,
-    then a name saved for its box set.
+    then a name saved for its box set (unless sets is False: a name for the whole set doesn't say which film).
     A generic label ("DVD_VIDEO", "DISC1") only matches by fingerprint, so one saved name can't catch every disc
     that happens to share it."""
     if fp and ov.get("fp:" + fp.lower()): return ov["fp:" + fp.lower()]
     for k in (label, disc_name):
         k = (k or "").strip()
         if k and not GENERIC.match(k) and ov.get(k.lower()): return ov[k.lower()]
+    if not sets: return None
     ds = disc_set(label)                      # box-set mode: a name saved for the whole set ("set:INUYASHA_S1_D#")
     if ds and ov.get("set:" + ds[0].lower()): return ov["set:" + ds[0].lower()]
     return None
@@ -609,14 +634,18 @@ def jellyfin_lookup_year(name):
 
 QUAL = re.compile(r"\b(set|season|dis[ck]|vol(?:ume)?|part|pt|s)\s*0*(\d{1,3})\b", re.I)
 QUAL_KEY = {"set": "set", "season": "season", "s": "season", "disc": "disc", "disk": "disc",
-            "vol": "vol", "volume": "vol", "part": "part", "pt": "part"}
+            "vol": "vol", "volume": "vol", "part": "part", "pt": "part", "v": "vol", "d": "disc"}
+# Labels' short forms, written together: "PERRY-MASON-MOVIE-V3-D1" is volume 3, disc 1 (2026-12-26: it was held as
+# a possible copy of "Perry-Mason-Movie-V2-D1").
+QUAL_SHORT = re.compile(r"\b([vd])0*(\d{1,2})\b", re.I)
 
 def qualifiers(s):
     """{'set': {4}, 'disc': {2}, ...} from names like 'Inuyasha HD Set 4 Disc 2' or 'S01E02'."""
     s = os.path.splitext(s)[0] if os.path.splitext(s)[1].lower() in VIDEO_EXT else s
     q = {}
-    for m in QUAL.finditer(kw_arabic(s.replace("_", " ").replace(".", " "))):
-        q.setdefault(QUAL_KEY[m.group(1).lower()], set()).add(int(m.group(2)))
+    for rx in (QUAL, QUAL_SHORT):
+        for m in rx.finditer(kw_arabic(s.replace("_", " ").replace(".", " "))):
+            q.setdefault(QUAL_KEY[m.group(1).lower()], set()).add(int(m.group(2)))
     for m in re.finditer(r"\bS(\d{1,2})E\d{1,3}\b", s, re.I):
         q.setdefault("season", set()).add(int(m.group(1)))
     return q
@@ -732,6 +761,25 @@ def library_years(idx):
         else: out.setdefault(n, []).extend(v for v in ys if v not in out.get(n, []))
     return {n: ys for n, ys in out.items() if n not in unknown}
 
+def different_endings(n, t):
+    """Names that share a long beginning (a series' name) and then say different things: "Perry Mason The Case of
+    the Glass Coffin" / "... the Fatal Fashion" (2026-12-26), whose shared beginning made them look 81% alike.
+    What's left once the shared beginning and end are taken off is at least 4 letters on both sides and mostly
+    different. A typo or a missing word ("and the") leaves little or nothing on one side."""
+    p = len(os.path.commonprefix([n, t]))
+    a, b = n[p:], t[p:]
+    s = len(os.path.commonprefix([a[::-1], b[::-1]]))
+    if s: a, b = a[:-s], b[:-s]
+    return p >= 5 and len(a) >= 4 and len(b) >= 4 and difflib.SequenceMatcher(None, a, b).ratio() < 0.5
+
+def plain_title(s):
+    """A disc's name as a film's name: without notes in brackets ("The Transformers: The Movie (40th Anniversary
+    Edition)" -> "The Transformers: The Movie") or an edition after a dash, keeping a year ("(1986)")."""
+    s = re.sub(r"\s*[\(\[](?!\d{4}[\)\]])[^\)\]]*[\)\]]", "", s or "")
+    head, sep, tail = s.rpartition(" - ")
+    if sep and head.strip() and EDITION_WORDS.match(re.sub(r"[^a-z0-9]+", "", tail.lower())): s = head
+    return re.sub(r"\s+", " ", s).strip(" -:")
+
 def near_name(n, t):
     """A name that may be the same film: nearly the same spelling; one name at the start of the other ("Blade Runner
     2049" / "Blade Runner", "Star Wars Episode IV" / "Star Wars"); one name at the end of the other, after a series or
@@ -739,6 +787,7 @@ def near_name(n, t):
     Frozen"); or the same name plus edition words anywhere ("Avatar Extended Edition"). Not one name in the middle of
     the other: "The LEGO Batman Movie" is not "Batman". These are asked about, and a known year that differs rules
     them out (other_year)."""
+    if different_endings(n, t): return False
     if difflib.SequenceMatcher(None, t, n).ratio() >= 0.8: return True
     short, long_ = sorted((n, t), key=len)
     if len(short) < 5 or short not in long_: return False

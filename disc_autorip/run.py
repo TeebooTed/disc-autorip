@@ -4,7 +4,10 @@ from . import archive, config, detect, discreport, homeassistant, drive, history
 
 def run_trigger_and_clear():
     try: return run_trigger() or 0
-    finally: progress.progress_clear()
+    finally:
+        progress.progress_clear()
+        try: homeassistant._settings_module().write_next_step()   # what's needed from you now, for the menu bar
+        except Exception as e: config.log(f"next step not written: {e!r}")
 
 def run_trigger():
     homeassistant.start_bridge()   # MQTT on: keep the Home Assistant bridge running (also while ripping is off)
@@ -117,8 +120,11 @@ def _run_locked():
         config.log(f"disc {d['disc']!r}: on to its next film")
     elif prev_result == upgrade.EXPIRED and not drive.still_in_tray(fp):
         config.log(f"disc {d['disc']!r} is back; its upgrade question wasn't answered before it was taken out")
-    elif (prev or {}).get("titles_left") and prev_result not in WAITING_RESULTS and not drive.still_in_tray(fp):
-        # A disc with more than one film, put back in: the films not ripped last time are offered again.
+    elif ((prev or {}).get("titles_left") and (prev_result not in WAITING_RESULTS or prev_result == "needs-films")
+          and not drive.still_in_tray(fp)):
+        # A disc with more than one film, put back in: the films not ripped last time are offered again, or ripped
+        # if they've been named since. Also when it was waiting for their names and was put back between two polls
+        # (before, it was then left alone as "handled already", neither ripped nor ejected).
         config.log(f"disc {d['disc']!r} is back; title(s) {prev['titles_left']} weren't ripped last time")
     elif prev_result in RETRY_WHEN_BACK and not drive.still_in_tray(fp):
         # Nothing was ripped (not enough space, the library offline): put back in, it's tried again.
@@ -212,12 +218,33 @@ def _run_locked():
     if o and detect.parse_override(o)["kind"] == "skip":
         config.log("override SKIP"); return done("skip-override", eject_it=True)
     po = detect.parse_override(o) if o else None
-    films = detect.distinct_features(tlist) if kind == "movie" else []
-    if len(films) >= 2:
+    films = detect.distinct_features(tlist, disc.get(1, "")) if kind == "movie" else []
+    if po and po["kind"] == "films" and len(films) >= 2:
+        # Titles named in the FILMS: line are ripped even when the layout didn't count them (a short film, or one
+        # sharing a clip with another): you said they're films.
+        seen = {t["id"] for t in films}
+        extra = [t for t in tlist if t["id"] in po["films"] and t["id"] not in seen]
+        if extra:
+            config.log("FILMS: also ripping title(s) " + ", ".join(str(t["id"]) for t in extra) + ", named for this disc")
+            films = sorted(films + extra, key=lambda t: t["id"])
+    elif po and po["kind"] == "films":
+        # You said which titles are films: take them as they are, also when their segment maps can't tell them
+        # apart. Before, such a disc fell through to the one-movie path with no name (2026-12-26: "/Movies/.mkv").
+        named = sorted((t for t in tlist if t["id"] in po["films"]), key=lambda t: t["id"])
+        if named:
+            config.log("FILMS: saved for this disc; ripping titles " + ", ".join(str(t["id"]) for t in named)
+                       + (" (the disc's layout didn't show them as different films)" if not films else ""))
+            films = named
+        else:
+            notify.notify("Disc needs a name", f"'{d['disc']}': the films saved for it are titles "
+                          f"{', '.join(map(str, sorted(po['films'])))}, which this disc doesn't have. Name it again on "
+                          f"{where_to_answer()}. The disc stays in the drive.", actions=["name"])
+            return done("no-name", extra={"reason": "the saved films' titles aren't on this disc"})
+    if len(films) >= 2 or (films and po and po["kind"] == "films"):
         r = films_step(d, disc, fp, films, po, prev, done)
         if r[0] == "return": return r[1]
         _, main, po, done = r
-    names = [po["name"]] if po else detect.candidate_names(disc, d["disc"])
+    names = [po["name"]] if po and po["name"] else detect.candidate_names(disc, d["disc"])
     if not names:
         notify.notify("Disc needs a name", f"Couldn't read a title from '{d['disc']}'. Name it on {where_to_answer()}. "
                       "The disc stays in the drive.", actions=["name"])
@@ -259,11 +286,15 @@ def _run_locked():
     if m: year, name = int(m.group(1)), name[:m.start()].strip()
     status, info_ = detect.check_library(name, lib, year)
     config.log(f"library check '{name}' ({year}): {status} {info_ or ''}")
-    # A name saved for this exact disc (fp:...) is the user saying which film it is. A near match to a
-    # different library film ("Cinderella (2015)" / "Cinderella Signature Collection", "Trolls (2016)" /
-    # "Trolls Holiday (2017)") then doesn't stop it. An exact match ("present") still does, and a file already
-    # at the destination is never overwritten (the copy reports "exists").
-    if status == "ambiguous" and fp and detect.load_overrides().get("fp:" + fp.lower()):
+    # A name saved for this exact disc (fp:...) is the user saying which film it is, and so is a FILMS: line saved
+    # for its label, which names each title by number. A near match to a different library film ("Cinderella (2015)"
+    # / "Cinderella Signature Collection", "Trolls (2016)" / "Trolls Holiday (2017)") then doesn't stop it. A plain
+    # name saved for a label still does: other discs may share the label. An exact match ("present") always does,
+    # and a file already at the destination is never overwritten (the copy reports "exists").
+    ov = detect.load_overrides()
+    named = (fp and ov.get("fp:" + fp.lower())) or (po and po.get("film_of") and
+                                                    detect.find_override(ov, fp, d["disc"], disc.get(2, ""), sets=False))
+    if status == "ambiguous" and named:
         config.log(f"'{name}' was named for this disc; treating the near match {info_ or ''} as a different film")
         status, info_ = "absent", None
     if up:
@@ -309,6 +340,10 @@ def _run_locked():
 
     folder = detect.safe_fs(f"{name} ({year})" if year else name)
     dest_dir = os.path.join(lib, folder)
+    found = library.title_folder(lib, folder) if lib and not up else None
+    if found and os.path.normpath(found) != os.path.normpath(dest_dir):
+        config.log(f"'{folder}' has a folder in the library already: {found}; filing the rip there")
+        dest_dir = found
     if up:
         # The new copy goes where the old one is, under its name, so the library entry and artwork keep working.
         old = up.get("library_file") or ""
@@ -562,12 +597,17 @@ def films_step(d, disc, fp, films, po, prev, done):
         if ripped:
             text = (f"{disc_name}: title(s) {', '.join(map(str, sorted(ripped)))} ripped. Still to name: {lines}. Name "
                     f"each film on {where_to_answer()}, or choose not to rip it. The disc stays in the drive.")
+        elif skipped:
+            text = (f"{disc_name}: title(s) {', '.join(map(str, sorted(skipped)))} left out. "
+                    + (f"1 film left to name: {lines}. " if len(todo) == 1 else f"{len(todo)} films left to name: {lines}. ")
+                    + f"Name it on {where_to_answer()}, or choose not to rip it. The disc stays in the drive.")
         else:
             text = (f"{disc_name}: {len(films)} different films on this disc ({lines}), so autorip didn't pick one. "
                     f"Name each film on {where_to_answer()}, or choose not to rip it. The disc stays in the drive.")
-        notify.notify("Which films are on this disc?", text, actions=["name"])
-        return ("return", done("needs-films", extra=dict(state(ripped), candidates=cands, name=disc_name,
-                                                         reason=f"{len(films)} different films on this disc")))
+        notify.notify("Which films are on this disc?" if len(todo) > 1 else "Name this film", text, actions=["name"])
+        reason = (f"{len(films)} different films on this disc" if len(todo) == len(films) else
+                  "1 film left to name" if len(todo) == 1 else f"{len(todo)} films left to name")
+        return ("return", done("needs-films", extra=dict(state(ripped), candidates=cands, name=disc_name, reason=reason)))
     tid = nxt["id"]
     config.log(f"film {ids.index(tid) + 1} of {len(films)}: title {tid} as {chosen[tid]!r}")
     record = done
@@ -578,6 +618,13 @@ def films_step(d, disc, fp, films, po, prev, done):
         if result in FILM_DONE and more:
             # This film is filed: the disc stays in, and the next pass rips the next named film or asks.
             return record(result, False, dict(ex, _state_result="films-next", name=disc_name, film_result=result))
+        if result in FILM_DONE and result != "dry-run":
+            # The last film is filed: every film on the disc is ripped or was in the library already (or you said
+            # not to rip it). Ejected whatever way this last film ended.
+            config.log(f"disc {d['disc']!r}: all {len(films)} films done (title(s) {', '.join(map(str, sorted(r)))} "
+                       f"ripped or in the library" + (f", {', '.join(map(str, sorted(skipped)))} not to rip" if skipped else "")
+                       + "); ejecting")
+            eject_it = True
         return record(result, eject_it, ex)
     return ("film", nxt, {"kind": "movie", "name": chosen[tid], "title": tid, "editions": None, "film_of": ids},
             done_film)
