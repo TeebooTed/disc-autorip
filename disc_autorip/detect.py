@@ -772,6 +772,14 @@ def different_endings(n, t):
     if s: a, b = a[:-s], b[:-s]
     return p >= 5 and len(a) >= 4 and len(b) >= 4 and difflib.SequenceMatcher(None, a, b).ratio() < 0.5
 
+def plain_title(s):
+    """A disc's name as a film's name: without notes in brackets ("The Transformers: The Movie (40th Anniversary
+    Edition)" -> "The Transformers: The Movie") or an edition after a dash, keeping a year ("(1986)")."""
+    s = re.sub(r"\s*[\(\[](?!\d{4}[\)\]])[^\)\]]*[\)\]]", "", s or "")
+    head, sep, tail = s.rpartition(" - ")
+    if sep and head.strip() and EDITION_WORDS.match(re.sub(r"[^a-z0-9]+", "", tail.lower())): s = head
+    return re.sub(r"\s+", " ", s).strip(" -:")
+
 def near_name(n, t):
     """A name that may be the same film: nearly the same spelling; one name at the start of the other ("Blade Runner
     2049" / "Blade Runner", "Star Wars Episode IV" / "Star Wars"); one name at the end of the other, after a series or

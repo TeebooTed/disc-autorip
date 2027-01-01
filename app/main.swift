@@ -169,6 +169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private var switchingMode = false
     private var ejectItem: NSMenuItem!
     private var questionItem: NSMenuItem!
+    private var waitingItem: NSMenuItem!
     private var loginItem: NSMenuItem!
     private var timer: Timer?
     private var settingsProcess: Process?
@@ -203,6 +204,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         menu.addItem(detailLine)
         questionItem = addItem("", #selector(openQuestion))    // an upgrade question waiting for an answer
         questionItem.isHidden = true
+        waitingItem = addItem("", #selector(openQuestion))     // a disc waiting for a title or a name
+        waitingItem.isHidden = true
         menu.addItem(.separator())
         enabledItem = addItem("Rip Discs Automatically", #selector(toggleEnabled))
         ejectItem = addItem("Eject Disc", #selector(ejectDisc), key: "e")
@@ -486,6 +489,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         let q = openQuestions()
         questionItem.isHidden = q.isEmpty
         questionItem.title = q.count == 1 ? "Upgrade \(q[0].name)? Answer…" : "\(q.count) upgrade questions waiting…"
+        // What autorip needs from you (state/next-step.json, written after each pass and each answer).
+        let ns = readNextStep()
+        let waiting = q.isEmpty && (ns["state"] as? String) == "waiting"
+        waitingItem.isHidden = !waiting
+        if waiting {
+            let short = (ns["short"] as? String) ?? "A disc needs an answer"
+            waitingItem.title = "Waiting for you: " + String(short.prefix(70)) + (short.count > 70 ? "…" : "") + " Answer…"
+        }
+    }
+
+    private func readNextStep() -> [String: Any] {
+        guard let data = try? Data(contentsOf: stateDir.appendingPathComponent("next-step.json")),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+        return obj
     }
 
     @objc private func openQuestion() { openSettings(fp: "") }

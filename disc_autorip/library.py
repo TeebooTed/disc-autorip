@@ -179,6 +179,22 @@ class nas_watchdog:
 def free_bytes(p):
     return shutil.disk_usage(p).free
 
+def title_folder(lib, folder, depth=3):
+    """An existing folder named folder (any case) under lib, up to depth levels down, such as a film's folder under
+    a genre folder ("Movies/Action & Adventure/The Lord of the Rings - The Fellowship of the Ring (2001)"): a new rip
+    of that film goes there, not into a new top-level folder of the same name. None when there's none, or more
+    than one (then it can't be told which)."""
+    want, hits = folder.lower(), []
+    base = lib.rstrip(os.sep).count(os.sep)
+    try:
+        for root, dirs, _ in os.walk(lib):
+            dirs[:] = [d for d in dirs if not d.startswith(".") and d.lower() not in detect.IGNORE_DIRS]
+            hits += [os.path.join(root, d) for d in dirs if d.lower() == want]
+            if root.count(os.sep) - base >= depth - 1: dirs[:] = []
+    except OSError:
+        return None
+    return hits[0] if len(hits) == 1 else None
+
 def free_bytes_quick(p, timeout=15):
     """free_bytes() in a separate process that is abandoned after timeout seconds, for checks made while idle (a
     library share that dropped can hang a plain stat). None when it can't be told."""

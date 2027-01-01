@@ -4,7 +4,10 @@ from . import archive, config, detect, discreport, homeassistant, drive, history
 
 def run_trigger_and_clear():
     try: return run_trigger() or 0
-    finally: progress.progress_clear()
+    finally:
+        progress.progress_clear()
+        try: homeassistant._settings_module().write_next_step()   # what's needed from you now, for the menu bar
+        except Exception as e: config.log(f"next step not written: {e!r}")
 
 def run_trigger():
     homeassistant.start_bridge()   # MQTT on: keep the Home Assistant bridge running (also while ripping is off)
@@ -337,6 +340,10 @@ def _run_locked():
 
     folder = detect.safe_fs(f"{name} ({year})" if year else name)
     dest_dir = os.path.join(lib, folder)
+    found = library.title_folder(lib, folder) if lib and not up else None
+    if found and os.path.normpath(found) != os.path.normpath(dest_dir):
+        config.log(f"'{folder}' has a folder in the library already: {found}; filing the rip there")
+        dest_dir = found
     if up:
         # The new copy goes where the old one is, under its name, so the library entry and artwork keep working.
         old = up.get("library_file") or ""
@@ -590,12 +597,17 @@ def films_step(d, disc, fp, films, po, prev, done):
         if ripped:
             text = (f"{disc_name}: title(s) {', '.join(map(str, sorted(ripped)))} ripped. Still to name: {lines}. Name "
                     f"each film on {where_to_answer()}, or choose not to rip it. The disc stays in the drive.")
+        elif skipped:
+            text = (f"{disc_name}: title(s) {', '.join(map(str, sorted(skipped)))} left out. "
+                    + (f"1 film left to name: {lines}. " if len(todo) == 1 else f"{len(todo)} films left to name: {lines}. ")
+                    + f"Name it on {where_to_answer()}, or choose not to rip it. The disc stays in the drive.")
         else:
             text = (f"{disc_name}: {len(films)} different films on this disc ({lines}), so autorip didn't pick one. "
                     f"Name each film on {where_to_answer()}, or choose not to rip it. The disc stays in the drive.")
-        notify.notify("Which films are on this disc?", text, actions=["name"])
-        return ("return", done("needs-films", extra=dict(state(ripped), candidates=cands, name=disc_name,
-                                                         reason=f"{len(films)} different films on this disc")))
+        notify.notify("Which films are on this disc?" if len(todo) > 1 else "Name this film", text, actions=["name"])
+        reason = (f"{len(films)} different films on this disc" if len(todo) == len(films) else
+                  "1 film left to name" if len(todo) == 1 else f"{len(todo)} films left to name")
+        return ("return", done("needs-films", extra=dict(state(ripped), candidates=cands, name=disc_name, reason=reason)))
     tid = nxt["id"]
     config.log(f"film {ids.index(tid) + 1} of {len(films)}: title {tid} as {chosen[tid]!r}")
     record = done

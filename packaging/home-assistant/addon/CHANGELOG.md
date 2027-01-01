@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- On a disc with several films, picking a film in Home Assistant's Movie title is logged and kept with the disc
+  (it was kept only in memory). With one film left, picking it rips it under the disc's own name; before, it still
+  waited for a name. The name already in Disc name names that film too. After a film is left out, the question
+  says how many are left instead of "2 different films". An option from before the list changed still works.
+- New Next step sensor, and the Waiting for you sensor, say what autorip needs from you now and where to give it,
+  and change with each answer ("Title 1 picked. Now type its name in Disc name.", "Nothing needed from you…").
+  Status has a `waiting` state. The settings pages and the menu-bar app show it too (`state/next-step.json`).
+- An upgrade no longer replaces another film of a series: The Two Towers replaced The Fellowship of the Ring
+  because they shared a "Lord of The Rings" folder. A matched folder's files count only when they're this film's,
+  and the library copy's title tag and length are checked before asking. A new rip goes into an existing folder of
+  the same name under a genre folder.
+- `state/mqtt_status.json` gets a `seen` time every 5 minutes while connected.
 - A disc with several films is ejected once every film is ripped, already in the library or marked not to rip.
   Before, a disc whose last film's copy found a file already in place stayed in the drive. A disc waiting for its
   films' names that's taken out and put back is continued, also when that happens between two polls (it was left

@@ -75,6 +75,18 @@ class Eject(unittest.TestCase):
         e = self.passes(DOUBLE, 1)
         self.assertEqual((self.ripped, self.ejects, e["result"]), ([0, 1], 1, "ripped"))
 
+    def test_after_one_is_left_out_the_question_counts_whats_left(self):
+        """2026-12-31 (Transformers, The Matrix): still "2 different films on this disc" with one film left."""
+        st = self.run_disc(DOUBLE); fp = list(st)[0]
+        S = Flow.settings(self)
+        self.assertTrue(S.answer_disc(fp, title_number=1, skip=True)[0])
+        e = self.passes(DOUBLE, 1)
+        self.assertEqual((e["result"], e["reason"], [c["id"] for c in e["candidates"]]),
+                         ("needs-films", "1 film left to name", [0]))
+        title_, text = self.notes[-1]
+        self.assertEqual(title_, "Name this film")
+        self.assertIn("title(s) 1 left out. 1 film left to name", text)
+
     def test_left_out_film_then_eject(self):
         """A film you chose not to rip counts as done for ejecting."""
         st = self.run_disc(DOUBLE); fp = list(st)[0]

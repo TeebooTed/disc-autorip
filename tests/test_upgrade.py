@@ -180,11 +180,13 @@ class Quality(unittest.TestCase):
 
     def test_library_copy_is_probed_with_ffprobe(self):
         ff = os.path.join(self.i.T, "ffprobe")
-        write(ff, "#!/bin/sh\necho '{\"streams\": [{\"codec_name\": \"mpeg2video\", \"width\": 720, \"height\": 480}]}'\n")
+        write(ff, "#!/bin/sh\necho '{\"streams\": [{\"codec_name\": \"mpeg2video\", \"width\": 720, \"height\": 480}], "
+                  "\"format\": {\"duration\": \"10680.5\", \"tags\": {\"title\": \"The Fellowship of the Ring\"}}}'\n")
         os.chmod(ff, os.stat(ff).st_mode | stat.S_IEXEC)
         f = os.path.join(self.i.T, "film.mkv"); write(f, "x" * 10)
         with mock.patch.object(self.A.pkg.config, "find_tool", lambda n: ff):
-            self.assertEqual(self.U.probe(f), {"w": 720, "h": 480, "codec": "mpeg2video", "size": 10, "rank": 1})
+            self.assertEqual(self.U.probe(f), {"w": 720, "h": 480, "codec": "mpeg2video", "size": 10, "rank": 1,
+                                               "secs": 10680.5, "title_tag": "The Fellowship of the Ring"})
 
 
 class Flow(unittest.TestCase):

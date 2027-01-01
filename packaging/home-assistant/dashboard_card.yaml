@@ -8,6 +8,9 @@ cards:
     name: Disc Autorip
     icon: mdi:disc-player
     vertical: false
+  - type: markdown
+    content: >-
+      {{ states('sensor.disc_autorip_next_step') }}
   - type: conditional
     conditions:
       - condition: state
@@ -47,7 +50,7 @@ cards:
             {% endfor %}
             {% if w.matches %}In the library: {{ w.matches | join(', ') }}{% endif %}
 
-            {{ w.how }}
+            **Next:** {{ w.how }}
         - type: conditional
           conditions:
             - condition: state
