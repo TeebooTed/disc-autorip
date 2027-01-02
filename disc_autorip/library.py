@@ -308,6 +308,8 @@ def _copy_to_nas_inner(src, dest):
         if not complete or not ignorable:
             config.log(f"copy failed {src} -> {dest}: {last}"); return "failed"
         config.log(f"copy reported {last!r} but the NAS partial is complete; verifying it")
+    if not os.path.exists(dest + ".partial"):
+        return _check_moved(src, dest)
     if os.path.getsize(dest + ".partial") != os.path.getsize(src):
         config.log(f"size mismatch after copy: {src} ({os.path.getsize(src)}) vs NAS partial ({os.path.getsize(dest + '.partial')})")
         return "mismatch"
@@ -320,6 +322,49 @@ def _copy_to_nas_inner(src, dest):
     os.rename(dest + ".partial", dest)
     if dest + ".partial" in COPY_DIGESTS: COPY_DIGESTS[dest] = COPY_DIGESTS.pop(dest + ".partial")
     config.log(f"copied OK {os.path.getsize(dest)} bytes -> {dest}")
+    return "ok"
+
+MOVED = {}   # dest -> where its copy was found after someone moved it during the copy (copy_to_nas)
+
+def find_moved(dest, depth=3):
+    """dest's copy (or its .partial), moved while it was copied: the same file name elsewhere under the library
+    folder dest is in, up to depth levels down (2027-01-01: the top-level folder was moved under "Action &
+    Adventure" mid-copy). Returns (path, is_partial), or (None, False) when it isn't found or more than one is."""
+    top = nas_movies_dir() or ""
+    if not top or not os.path.realpath(dest).startswith(os.path.realpath(top) + os.sep):
+        top = os.path.dirname(os.path.dirname(dest))
+    names = {os.path.basename(dest): False, os.path.basename(dest) + ".partial": True}
+    hits, base = [], top.rstrip(os.sep).count(os.sep)
+    try:
+        for root, dirs, files in os.walk(top):
+            dirs[:] = [d for d in dirs if not d.startswith(".")]
+            hits += [(os.path.join(root, f), names[f]) for f in files if f in names]
+            if root.count(os.sep) - base >= depth: dirs[:] = []
+    except OSError:
+        return None, False
+    return hits[0] if len(hits) == 1 else (None, False)
+
+def _check_moved(src, dest):
+    """The NAS partial went missing at the final check: someone moved it. Finish the copy where it is now if it's
+    complete and matches; otherwise 'failed' with a clear log line (never an unhandled crash)."""
+    found, partial = find_moved(dest)
+    if not found:
+        config.log(f"{dest}.partial disappeared during the copy and wasn't found elsewhere in the library; "
+                   "staging copy kept")
+        return "failed"
+    try:
+        complete = os.path.getsize(found) == os.path.getsize(src) and _tail_matches(src, found)
+    except OSError as e:
+        config.log(f"copy moved to {found} but it can't be read ({e!r}); staging copy kept"); return "failed"
+    if not complete:
+        config.log(f"copy moved to {found} mid-copy and isn't complete there; staging copy kept"); return "mismatch"
+    final = found[:-len(".partial")] if partial else found
+    if partial:
+        if os.path.exists(final):
+            config.log(f"copy moved to {found}, but {final} exists already; staging copy kept"); return "exists"
+        os.rename(found, final)
+    config.log(f"the copy was moved during the copy; it's complete and checked at {final}")
+    MOVED[dest] = final
     return "ok"
 
 REVIEW_WRITTEN = []   # review-folder files this run created (kept in processed.json for later cleanup)
@@ -336,7 +381,11 @@ def copy_to_nas(src, dest):
     progress.progress(stage=f"Copying to the {lib_word()}", tier=None, title=os.path.basename(dest))
     if not nas_ready(os.path.dirname(dest)): return "nas-stalled"
     with nas_watchdog(os.path.basename(dest)):
-        res = _copy_to_nas_inner(src, dest)
+        try:
+            res = _copy_to_nas_inner(src, dest)
+        except OSError as e:    # a file moved or removed under us: a failed copy (staging kept), not a crash
+            config.log(f"copy to {dest} stopped: {e!r}; staging copy kept"); res = "failed"
+    dest = MOVED.get(dest, dest)
     if res == "ok" and in_review_dir(dest): REVIEW_WRITTEN.append(dest)
     if res == "ok": history.file(dest)
     return res

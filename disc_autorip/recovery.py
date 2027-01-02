@@ -189,6 +189,42 @@ def rip_once(source, tid, rip_dir, minlength, tag="t1", settings=None, tinfo=Non
         return rip_once(source, tid, rip_dir, minlength, tag + "-alltracks", settings, tinfo, _filter=False)
     return res
 
+STALL_CHECK_SEC = 30
+
+def _dir_bytes(d):
+    try: return sum(os.path.getsize(os.path.join(d, x)) for x in os.listdir(d))
+    except OSError: return -1
+
+def stall_watch(p, attempt_dir, stage, tid, moved):
+    """A thread that stops a MakeMKV attempt that makes no progress for [recovery] stall_minutes (20; 0 = never):
+    no progress line moved and no file grew. 2027-01-01: tier 2 sat in a hung drive for 85 minutes with no
+    progress and no timeout. Says so on your phone, then kills the attempt, and recovery goes on to its next tier.
+    A drive stuck inside the system can keep MakeMKV from exiting until the drive lets go; the kill takes effect
+    then. moved: a one-item list the caller sets to time.monotonic() on each progress line."""
+    limit = float(rc_("stall_minutes", "20") or 0) * 60
+    hit = []
+    if limit <= 0: return hit
+    import threading
+    def run():
+        size = _dir_bytes(attempt_dir)
+        while p.poll() is None:
+            time.sleep(STALL_CHECK_SEC)
+            now_size = _dir_bytes(attempt_dir)
+            if now_size != size: size, moved[0] = now_size, time.monotonic()
+            idle = time.monotonic() - moved[0]
+            if idle >= limit and p.poll() is None:
+                mins = round(idle / 60)
+                config.log(f"{stage}: title {tid} made no progress for {mins} min; stopping this attempt")
+                notify.notify("Drive stuck", f"{stage}: title {tid} made no progress for {mins} min, so autorip stopped "
+                              "this attempt and goes on to its next recovery step. If that doesn't start soon, the drive "
+                              "itself is hung: take the disc out, or restart the drive.")
+                hit.append(mins)
+                try: p.kill()
+                except OSError: pass
+                return
+    threading.Thread(target=run, daemon=True).start()
+    return hit
+
 def _rip_once(source, tid, rip_dir, minlength, tag="t1"):
     attempt_dir = os.path.join(rip_dir, f"_try-t{tid}-{tag}")
     os.makedirs(attempt_dir, exist_ok=True)
@@ -198,11 +234,13 @@ def _rip_once(source, tid, rip_dir, minlength, tag="t1"):
     # left out of `out`, so the log and the error parsing see exactly what they saw before.
     p = subprocess.Popen([config.MKV, "-r", "--noscan", "--progress=-same", "mkv", source, str(tid), attempt_dir],
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1)
-    kept = []
+    kept, moved, last = [], [time.monotonic()], None
+    stalled = stall_watch(p, attempt_dir, stage, tid, moved)
     for line in p.stdout:
         if line.startswith("PRGV:"):
             try:
                 _cur, total, mx = (int(x) for x in line[5:].strip().split(",")[:3])
+                if total != last: last, moved[0] = total, time.monotonic()
                 if mx > 0: progress.progress(pct=100.0 * total / mx)
             except ValueError:
                 pass
@@ -219,8 +257,10 @@ def _rip_once(source, tid, rip_dir, minlength, tag="t1"):
     files = [os.path.join(attempt_dir, x) for x in os.listdir(attempt_dir) if x.endswith(".mkv")]
     best = max(files, key=os.path.getsize) if files else None
     ok = rc == 0 and best is not None and nfail == 0 and not any(e["kind"] in ("HASHCHECK", "CORRUPT") for e in errs)
+    if stalled: ok = False
     return {"file": best if ok else None, "rc": rc, "errors": errs,
-            "partial": best if (best and not ok) else None, "failed": nfail, "clean": ok}
+            "partial": best if (best and not ok) else None, "failed": nfail, "clean": ok,
+            "stalled": stalled[0] if stalled else 0}
 
 def _promote(f, rip_dir):
     """Move a good attempt file up into rip_dir under its normal MakeMKV name; return the new path."""

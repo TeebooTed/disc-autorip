@@ -315,7 +315,8 @@ details[open] > summary { margin-bottom: 12px; }
           <div class="head"><h3>Slow the drive down</h3><label class="switch"><input type="checkbox" role="switch" data-id="recovery.tier2" aria-label="Use tier 2"></label></div>
           <p class="desc muted small">Tries the title once more at about 2x speed. Scratched discs often read fine when spun slower.</p>
           <div class="costs"><span class="cost">Time: 2–4× longer</span><span class="cost">Space: the rip</span><span class="cost">Risk: none</span></div>
-          <div class="opts"><label class="field"><span>Drive speed setting</span><input type="text" class="mono" data-id="recovery.tier2_speed" style="width:96px"><span class="help">MakeMKV format. 0=8 is about 2x.</span></label></div>
+          <div class="opts"><label class="field"><span>Drive speed setting</span><input type="text" class="mono" data-id="recovery.tier2_speed" style="width:96px"><span class="help">MakeMKV format. 0=8 is about 2x.</span></label>
+            <label class="field"><span>Give up on a stuck attempt after</span><div class="unit"><input type="number" data-id="recovery.stall_minutes" min="0"><em>min</em></div><span class="help">No progress for this long (any tier): stop it and go on. 0 = never.</span></label></div>
         </div>
       </li>
       <li class="rung" style="--c: var(--t3)" data-tier="3">
@@ -966,7 +967,7 @@ const RESULT = {
   "rip-failed": ["Failed", "bad"], "deferred-recovery": ["Finishing tonight", "attn"], "needs-title": ["Which title?", "attn"], "needs-films": ["Name the films", "attn"], "films-next": ["Next film", "attn"], "films-left": ["Films left: put it back in", ""], "question-expired": ["Upgrade? Put it back in", ""], "no-space": ["Out of space: waiting for room", "bad"], "nas-stalled": ["Copy stalled", "bad"],
   "nas-down": ["Library offline", "bad"], "ambiguous": ["Needs a name", "attn"], "unknown": ["Library unreadable", "bad"],
   "no-name": ["Needs a name", "attn"], "no-feature": ["Nothing to rip", ""], "skip-override": ["Skipped", ""],
-  "needs-recovery": ["Needs recovery", "attn"], "needs-retry": ["Failed: put it back in", "bad"],
+  "needs-recovery": ["Needs recovery", "attn"], "needs-retry": ["Failed: put it back in", "bad"], "crashed": ["Stopped by an error", "bad"],
   "upgrade-question": ["Upgrade? Waiting for you", "attn"], "upgraded": ["Upgraded", "done"],
   "upgrade-review": ["Not upgraded: in review", "attn"], "kept-library-copy": ["Kept the library copy", "done"],
   "copy-move-failed": ["Old copy couldn't be moved", "bad"],

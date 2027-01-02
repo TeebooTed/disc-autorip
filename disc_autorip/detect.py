@@ -402,7 +402,34 @@ def pick_main(tlist, main, wanted=None):
     ranked = sorted(cands, key=lambda t: (order_score(t), t["id"]))
     if not ranked[0].get("seg_order"): return main, ranked, False
     sure = order_score(ranked[0]) < order_score(ranked[1])
+    if not sure:
+        tied = [t for t in ranked if order_score(t) == order_score(ranked[0])]
+        if variants_of_one_film(tied):
+            pick = main if any(t["id"] == main["id"] for t in tied) else ranked[0]
+            config.log(f"titles {', '.join(str(t['id']) for t in tied)} are versions of the same film (they play "
+                       f"its shared segments in the same order, with different short inserts); ripping title {pick['id']}")
+            return pick, ranked, True
     return ranked[0], ranked, sure
+
+def _shared_order(a, shared):
+    seen, out = set(), []
+    for x in a.get("seg_order") or []:
+        if x in shared and x not in seen: seen.add(x); out.append(x)
+    return out
+
+def variants_of_one_film(ts):
+    """Titles that are one film in several versions (seamless branching: language title cards, angles): nearly the
+    same length (within 3%), sharing at least 3 segments, which every one plays in the same order. 2026-12-21:
+    Toy Story's titles 19, 27 and 28 share segments 66, 401, 402, 403, 404 in that order, with a different short
+    insert between each; all "jump back" the same 4 times, so autorip couldn't tell them apart and asked. Decoy
+    playlists don't pass: they play the film's segments out of order."""
+    if len(ts) < 2: return False
+    longest = max(t["secs"] for t in ts)
+    if min(t["secs"] for t in ts) < 0.97 * longest: return False
+    shared = frozenset.intersection(*[frozenset(t.get("seg_order") or []) for t in ts])
+    if len(shared) < 3: return False
+    orders = [_shared_order(t, shared) for t in ts]
+    return all(o == orders[0] for o in orders)
 
 def editions(tlist, main):
     """Other versions of the same film: long enough to be a feature, 2+ minutes different, sharing most segments."""

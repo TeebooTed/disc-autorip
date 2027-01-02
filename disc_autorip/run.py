@@ -21,10 +21,46 @@ def run_trigger():
     lockf = config.try_rip_lock()
     if lockf is None:
         return 0  # another rip running
+    library.CURRENT_FP = None
+    RECORDED.clear()
     try:
         return _run_locked()
+    except Exception as e:
+        crashed(library.CURRENT_FP, e)
+        raise
     finally:
         lockf.close()   # released on every way out, not only when the process exits
+
+def fragment_of_longer(tlist, main):
+    """The disc's longest feature-length title, when main is under 60% of it (a part of the film or an extra, not
+    the film); else None. Only for a title picked by hand (or a saved title number): classify picks the feature."""
+    minlen = int(config.c("general", "min_length_sec", "2700"))
+    longest = max((t for t in tlist if t["secs"] >= minlen), key=lambda t: t["secs"], default=None)
+    return longest if longest and longest["id"] != main["id"] and main["secs"] < 0.6 * longest["secs"] else None
+
+MAX_CRASHES = 2
+RECORDED = set()     # discs this pass recorded a result for
+
+def crashed(fp, e):
+    """An error stopped the pass mid-disc. Record it for the disc (when this pass hasn't recorded anything yet), so
+    the next poll doesn't start ripping it all over again (2027-01-01: a crash at the final copy check recorded
+    nothing, and the same disc was ripped again a minute later). Put back in, it's tried again, MAX_CRASHES times
+    in all; after that only Rip again does."""
+    import traceback
+    config.log(f"stopped by an error: {e!r}\n{traceback.format_exc()}")
+    if not fp: return
+    try:
+        if fp in RECORDED: return                           # this pass recorded its result before the error
+        prev = config.load_state().get(fp) or {}
+        n = int(prev.get("crashes") or 0) + 1 if prev.get("result") == "crashed" else 1
+        config.record_result(fp, {"when": datetime.datetime.now().isoformat(timespec="seconds"), "result": "crashed",
+                                  "crashes": n, "error": repr(e)[:300], "name": prev.get("name", "")})
+        again = ("Take it out and put it back to try again." if n < MAX_CRASHES else
+                 f"It stopped {n} times, so it isn't tried again by itself; use Rip again on the settings screen.")
+        notify.notify("Rip stopped by an error", f"{fp.split('|')[0]}: {e!r}. Nothing more is done with this disc "
+                      f"while it's in. {again} The log has the details.")
+    except Exception as e2:
+        config.log(f"could not record the error for {fp}: {e2!r}")
 
 def _run_locked():
     try:
@@ -126,6 +162,9 @@ def _run_locked():
         # if they've been named since. Also when it was waiting for their names and was put back between two polls
         # (before, it was then left alone as "handled already", neither ripped nor ejected).
         config.log(f"disc {d['disc']!r} is back; title(s) {prev['titles_left']} weren't ripped last time")
+    elif (prev_result == "crashed" and int(prev.get("crashes") or 0) < MAX_CRASHES
+          and not drive.still_in_tray(fp)):
+        config.log(f"disc {d['disc']!r} is back after an error ({prev.get('error', '')}); trying again")
     elif prev_result in RETRY_WHEN_BACK and not drive.still_in_tray(fp):
         # Nothing was ripped (not enough space, the library offline): put back in, it's tried again.
         config.log(f"disc {d['disc']!r} is back after {prev_result} ({prev.get('when', '')}); trying again")
@@ -138,6 +177,10 @@ def _run_locked():
         if prev_result == "no-space":
             config.log(f"disc {d['disc']!r}: still not enough disk space ({space_text(prev)}); it's ripped once there "
                        "is, or take it out and put it back")
+        elif prev_result == "crashed":
+            config.log(f"disc {d['disc']!r}: stopped by an error ({prev.get('error', '')}, {prev.get('when', '')}); "
+                       + ("take it out and put it back to try again" if int(prev.get("crashes") or 0) < MAX_CRASHES
+                          else "use Rip again on the settings screen to try again"))
         elif prev_result in RETRY_WHEN_BACK:
             config.log(f"disc {d['disc']!r}: not ripped ({prev_result}, {prev.get('when', '')}); take it out and put "
                        "it back to try again")
@@ -175,7 +218,7 @@ def _run_locked():
         try:
             # Read again under the lock right before saving, so a re-queue or edit made in the settings screen
             # during a long rip is kept.
-            config.record_result(fp, entry)
+            config.record_result(fp, entry); RECORDED.add(fp)
         except config.StateCorrupt as e:
             state_corrupt_alert(e)
         if result in ("ripped", "tv-ripped", "tv-review") and not state_result and not config.DRY and archive.enabled(kind):
@@ -361,6 +404,14 @@ def _run_locked():
         config.log("editions: " + ", ".join(f"title {t['id']} = {names_by_id[t['id']]} ({t['secs']//60} min)" for t, _ in jobs))
     else:
         jobs = [(main, os.path.join(dest_dir, folder + ".mkv"))]
+    short = fragment_of_longer(tlist, main)
+    if short and not up:
+        # Never file a piece of the film, or an extra, under the film's name (2026-12-21: Toy Story's 20-minute
+        # segment became "Toy Story (1995).mkv"). It goes to review, named as what it is.
+        dest = os.path.join(library.nas_review_dir(), "too short", folder, f"{folder} - title {main['id']}.mkv")
+        config.log(f"title {main['id']} ({main['secs'] // 60} min) is much shorter than title {short['id']} "
+                   f"({short['secs'] // 60} min) on this disc: it goes to review, not the library: {dest}")
+        jobs = [(main, dest)]
 
     staging = config.path("general", "staging_dir"); os.makedirs(staging, exist_ok=True)
     total = sum(t["bytes"] for t, _ in jobs)
@@ -422,6 +473,7 @@ def _run_locked():
                     staged["replaced"] = {"old": up["library_file"], "kept_at": kept, "new": ""}
             else:
                 res = library.copy_to_nas(src, dest)
+                dest = library.MOVED.pop(dest, dest)      # moved during the copy, finished where it went
             if res == "nas-stalled":
                 return done("nas-stalled", extra=staged)   # alert already sent; staging kept, no eject
             if res == "exists" and overnight and not up:

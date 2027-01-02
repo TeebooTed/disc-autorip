@@ -95,6 +95,7 @@ SCHEMA = [
     F("recovery", "mode", "select", "full", options=["full", "quick"]),
     F("recovery", "retry_count", "int", "20", min=0, max=200),
     F("recovery", "quick_retry_count", "int", "3", min=0, max=200),
+    F("recovery", "stall_minutes", "int", "20", min=0, max=24 * 60),
     F("recovery", "tier2", "bool", "true"),
     F("recovery", "tier2_speed", "text", "0=8", pattern=r"^\d+=\d+$"),
     F("recovery", "tier3", "bool", "true"),
@@ -513,6 +514,12 @@ def next_step(drive=None):
         what = pr.get("disc_name") or pr.get("disc") or "a disc"
         pct = f", {pr['pct']:.0f}%" if isinstance(pr.get("pct"), (int, float)) else ""
         left = f", about {round(pr['eta_sec'] / 60)} min left" if isinstance(pr.get("eta_sec"), (int, float)) and pr["eta_sec"] > 0 else ""
+        tier = pr.get("tier") if isinstance(pr.get("tier"), int) else 1
+        if tier >= 2:     # a damaged disc, climbing the recovery tiers: can take hours
+            rec = f"Recovering a damaged disc (tier {tier} of 4). "
+            det = f" ({pr['detail']})" if pr.get("detail") else ""
+            return {"state": "recovering", "fp": "", "short": "",
+                    "text": f"Nothing needed from you. {rec}{pr.get('stage') or 'Working'}: {what}{pct}{left}{det}."}
         return {"state": "ripping", "fp": "", "text": f"Nothing needed from you. {pr.get('stage') or 'Ripping'}: {what}{pct}{left}.", "short": ""}
     if cfg.get("general.enabled") != "true":
         return {"state": "off", "fp": "", "text": "autorip is turned off. Turn it on to rip discs.", "short": ""}
