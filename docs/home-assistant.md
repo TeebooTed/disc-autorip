@@ -5,7 +5,7 @@ Disc Autorip can show up in Home Assistant as a device, through MQTT. Once it's 
 | Entity | What it is |
 |---|---|
 | **Status** | `off`, `practice`, `idle`, `waiting` (a disc or an upgrade question waits for you) or `ripping` |
-| **Next step** | Always says what autorip needs from you now and where to give it, changing with each answer: "Which films are on this disc? … Title 1 (1h 25m) picked. Now type its name (and year) in Disc name.", then "Nothing needed from you. … its next film is ripped within a minute.", "Nothing needed from you. Ripping: …, 42%, about 50 min left." Good for a wall or tablet dashboard |
+| **Next step** | Always says what autorip needs from you now and where to give it, changing with each answer: "Which films are on this disc? … Title 1 (1h 25m) picked. Now type its name (and year) in Disc name.", then "Nothing needed from you. … its next film is ripped within a minute.", "Nothing needed from you. Ripping: …, 42%, about 50 min left.", and on a damaged disc "Nothing needed from you. Recovering a damaged disc (tier 3 of 4). Imaging the disc: …, 11%, about 2 h left (12 MB unreadable so far)." Good for a wall or tablet dashboard |
 | **Disc**, **Stage**, **Progress**, **Time left**, **Recovery tier** | What the running rip is doing |
 | **Ripping**, **Disc in drive** | On/off sensors |
 | **Last result** | The last disc's result; its attributes hold the name, files and minutes |

@@ -6,6 +6,20 @@ from . import config
 PROGRESS_FILE = os.path.join(config.STATE_DIR, "progress.json")
 _PROG = {}
 _PROG_WRITTEN = [0.0]
+_STEP_WRITTEN = [0.0]
+
+def write_next_step(force=False):
+    """state/next-step.json while a rip runs (the menu-bar app reads it): on a stage or tier change and every 30 s.
+    2027-01-01: it was written only when a pass ended, so a 5-hour recovery showed "Nothing needed from you" from
+    the start, with no sign of the rip."""
+    now = time.time()
+    if not force and now - _STEP_WRITTEN[0] < 30: return
+    _STEP_WRITTEN[0] = now
+    try:
+        from . import homeassistant
+        homeassistant._settings_module().write_next_step()
+    except Exception:
+        pass
 
 def progress(force=False, **kw):
     """Record what the current rip is doing, for the settings screen: disc, kind, title, tier, stage, pct (0-100 or
@@ -25,6 +39,7 @@ def progress(force=False, **kw):
         if force or now - _PROG_WRITTEN[0] >= 2:
             _PROG_WRITTEN[0] = now
             config.save_json_atomic(PROGRESS_FILE, _PROG)
+            write_next_step(force)
     except Exception:
         pass
 

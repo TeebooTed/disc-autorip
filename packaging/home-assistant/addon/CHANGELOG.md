@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- A copy moved while it was being copied to the library (a folder moved under a genre folder) no longer crashes
+  the pass: the copy is found where it went, checked and finished there, or the copy counts as failed with the
+  staging file kept. Any error that stops a pass is now recorded for the disc ("Stopped by an error"), so the next
+  poll doesn't rip it all over again; putting it back tries once more, and after two errors only Rip again does.
+- Next step says "Recovering a damaged disc (tier N of 4)…" through the recovery tiers, and
+  `state/next-step.json` is written while a rip runs (it was written only when a pass ended).
+- A MakeMKV attempt with no progress for 20 minutes (`[recovery] stall_minutes`) is stopped, with a "Drive stuck"
+  notification, and recovery goes on to its next tier.
+- A disc whose film comes in several versions (seamless branching, like Toy Story's three) rips one of them instead
+  of asking which is the movie. A title much shorter than the disc's feature, picked by hand, goes to review
+  ("too short"), never into the library under the film's name.
 - On a disc with several films, picking a film in Home Assistant's Movie title is logged and kept with the disc
   (it was kept only in memory). With one film left, picking it rips it under the disc's own name; before, it still
   waited for a name. The name already in Disc name names that film too. After a film is left out, the question

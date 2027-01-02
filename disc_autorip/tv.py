@@ -294,6 +294,7 @@ def handle_tv(d, disc, fp, eps, done, label_text, tlist_all=None, resume=None):
             config.log(f"already on NAS, skipping: {dest}"); ok.append(dest); continue
         tracks.set_default_tracks(src)
         res = library.copy_to_nas(src, dest)
+        dest = library.MOVED.pop(dest, dest)
         if res == "ok":
             library.drop_staging(src); library.after_copy(dest); ok.append(dest)
         elif res == "exists":
